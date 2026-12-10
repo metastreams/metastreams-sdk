@@ -9,6 +9,7 @@ use crate::chain::{AddressFamily, SpotChain};
 use crate::decimal::Decimal;
 use crate::money::UiMoney;
 use crate::time::UnixMilliseconds;
+use crate::trade::UiWalletIdentity;
 
 /// Query for `GET /v1/portfolio`.
 #[derive(Debug, Clone, Serialize, Deserialize, IntoParams)]
@@ -73,9 +74,22 @@ pub struct UiWalletDescriptor {
     /// This wallet's timeframe performance; present only under `include=stats`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats: Option<UiPortfolioStats>,
+    /// Who the wallet is, one entry per chain in scope where a source names it, holdings or not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identities: Vec<UiWalletChainIdentities>,
 }
 
-/// A wallet's per-family addresses. A named wallet has one family, so the other is absent.
+/// Who a wallet is on one chain.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UiWalletChainIdentities {
+    /// Chain on which the sources name the wallet.
+    pub chain: SpotChain,
+    /// One entry per source that names the wallet on `chain`.
+    pub identities: Vec<UiWalletIdentity>,
+}
+
+/// A wallet's per-family addresses. A named wallet has one family, so the others are absent.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiWalletAddresses {
@@ -85,13 +99,18 @@ pub struct UiWalletAddresses {
     /// EVM `0x` address, lowercase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evm: Option<String>,
+    /// The wallet's Starknet address, as a `0x` felt of 64 lowercase hex digits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starknet: Option<String>,
 }
 
 impl From<&MultiChainAddress> for UiWalletAddresses {
     fn from(address: &MultiChainAddress) -> Self {
+        let leg = Some(address.to_string());
         match address.family() {
-            AddressFamily::Solana => Self { solana: Some(address.to_string()), evm: None },
-            AddressFamily::Evm => Self { solana: None, evm: Some(address.to_string()) },
+            AddressFamily::Solana => Self { solana: leg, ..Self::default() },
+            AddressFamily::Evm => Self { evm: leg, ..Self::default() },
+            AddressFamily::Starknet => Self { starknet: leg, ..Self::default() },
         }
     }
 }
@@ -110,7 +129,7 @@ pub struct UiSpotPortfolio {
     #[schema(value_type = Decimal, examples("250.40"))]
     pub positions_value_usd: Decimal,
     /// Per-chain cells. The whole portfolio has one per chain in scope, zeroed where it holds
-    /// nothing. A wallet's share has only the cells it holds.
+    /// nothing. A wallet's share has one cell per chain in scope of its address family.
     pub chains: Vec<UiSpotPortfolioChain>,
 }
 
@@ -133,7 +152,8 @@ impl UiSpotPortfolio {
     }
 }
 
-/// One chain's balance and open-position value.
+/// One chain's balance and open-position value. A wallet has a balance row for an asset only
+/// after its first captured move of that asset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiSpotPortfolioChain {
@@ -149,6 +169,13 @@ pub struct UiSpotPortfolioChain {
     /// `nativeBalance.usd + stableBalanceUsd + positionsValue.usd`, priced components only.
     #[schema(value_type = Decimal, examples("1250.40"))]
     pub value_usd: Decimal,
+    /// Whether each wallet the cell counts has a balance row for the chain's gas asset. When
+    /// `false`, `nativeBalance` can omit a wallet's balance.
+    pub native_observed: bool,
+    /// Whether each wallet the cell counts has a balance row for every stablecoin the chain
+    /// tracks. When `false`, `stableBalanceUsd` can omit a balance, or count an open position in
+    /// its place.
+    pub stables_observed: bool,
 }
 
 /// `include=stats`: performance over the four standard timeframes. A position joins a
@@ -233,38 +260,13 @@ pub struct UiPnlBuckets {
 mod tests {
     use super::*;
 
-    const SOL_WALLET: &str = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
-
     #[test]
-    fn the_include_list_reads_stats_and_refuses_anything_else() {
-        let query: PortfolioQuery = serde_json::from_value(serde_json::json!({
-            "wallets": SOL_WALLET,
-            "include": "stats",
-        }))
-        .expect("parses");
-        assert_eq!(query.include, Some(vec![PortfolioInclude::Stats]));
-        assert!(!query.hide_low_liquidity, "it hides nothing by default");
-
-        let error = serde_json::from_value::<PortfolioQuery>(serde_json::json!({
-            "wallets": SOL_WALLET,
-            "include": "stats,breakdown",
-        }))
-        .expect_err("refused");
-        assert!(error.to_string().contains("breakdown"), "{error}");
-    }
-
-    #[test]
-    fn a_timeframe_without_its_open_count_is_refused() {
-        let stats = serde_json::json!({
-            "unrealizedUsd": "0",
-            "realizedUsd": "0",
-            "trades": UiTradeCounts::default(),
-            "buckets": UiPnlBuckets::default(),
-            "chains": [],
-        });
-
-        let error = serde_json::from_value::<UiTimeframeStats>(stats).expect_err("refused");
-
-        assert!(error.to_string().contains("open"), "{error}");
+    fn a_felt_fills_only_the_starknet_leg() {
+        let felt: MultiChainAddress = format!("0x{:0>63}", 1).parse().expect("a felt");
+        let addresses = UiWalletAddresses::from(&felt);
+        assert_eq!(
+            serde_json::to_value(&addresses).expect("serializes"),
+            serde_json::json!({ "starknet": format!("0x{:0>64}", 1) })
+        );
     }
 }

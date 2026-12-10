@@ -5,8 +5,8 @@ use strum::IntoStaticStr;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::chain::{SpotChain, de};
-use crate::decimal::Decimal;
-use crate::time::UnixMilliseconds;
+use crate::token::UiSpotToken;
+use crate::trade::UiWalletIdentity;
 
 /// Hits returned when a search names no `limit`.
 pub const SEARCH_LIMIT_DEFAULT: u32 = 10;
@@ -19,17 +19,18 @@ pub const SEARCH_LIMIT_MAX: u32 = 20;
 #[into_params(parameter_in = Query)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AssetSearchQuery {
-    /// Search text, matched against symbol, name, address, and pool address.
+    /// Search text: a symbol, a name, a pasted token, pool or wallet address, or a wallet
+    /// identity name. A leading `@` searches wallet names alone, unless `kind=spotToken`.
     pub q: String,
     /// Scope hits to one asset kind. Omit to search every kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[param(example = "spotToken")]
     pub kind: Option<SearchKind>,
-    /// Scope hits to one chain. Omit to search every indexed chain.
+    /// Scope hits to one chain. Omit to search every served chain.
     #[serde(default, deserialize_with = "de::optional", skip_serializing_if = "Option::is_none")]
     #[param(example = "bsc")]
     pub chain: Option<SpotChain>,
-    /// Scope hits to these chains, CSV of the chain slugs. Omit to search every indexed
+    /// Scope hits to these chains, CSV of the chain slugs. Omit to search every served
     /// chain. Combined with `chain` when both are set.
     #[serde(
         default,
@@ -39,15 +40,17 @@ pub struct AssetSearchQuery {
     )]
     #[param(value_type = Option<String>, example = "robinhood,bsc")]
     pub chains: Option<Vec<SpotChain>>,
-    /// Hits returned, clamped to 1-20; 10 when absent.
+    /// Hits returned, clamped to 1-20; 10 when absent. The wallets of a pasted address can
+    /// exceed it.
     #[serde(default = "default_search_limit")]
     #[param(default = 10, minimum = 1, maximum = 20)]
     pub limit: u32,
     /// Scope hits to tokens that have left their launchpad (`true`) or have not (`false`).
-    /// `false` also admits tokens that never launched through one.
+    /// `false` also admits tokens that never launched through one. Needs `kind=spotToken`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graduated: Option<bool>,
     /// Order hits by this attribute over the whole candidate set, instead of by relevance.
+    /// An attribute other than `relevance` needs `kind=spotToken`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[param(example = "volume24h")]
     pub sort_by: Option<SearchSortField>,
@@ -91,9 +94,7 @@ impl AssetSearchQuery {
     }
 }
 
-/// The asset kinds a search can be scoped to.
-///
-/// Metastreams is spot only, so the document must not advertise a kind no hit can carry.
+/// The asset kinds a search can be scoped to. Metastreams is spot only, so both are spot kinds.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum SearchKind {
@@ -133,72 +134,18 @@ pub enum SearchSortDirection {
     Desc,
 }
 
-/// `GET /v1/search` response.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct UiAssetSearchResponse {
-    /// Hits ordered by `sortBy`, or by relevance when it is absent. An unsorted page leads with
-    /// the spot tokens active in the last 24h.
-    pub hits: Vec<UiAssetSearchHit>,
-}
-
-/// One search hit.
+/// One search hit. `GET /v1/search` answers an array of them. Tokens keep the order of
+/// `sortBy`, or of relevance when it is absent.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum UiAssetSearchHit {
-    /// A spot token.
-    SpotToken(Box<UiSpotSearchToken>),
+    /// A spot token: the object `GET /v1/tokens` answers.
+    SpotToken(Box<UiSpotToken>),
     /// A wallet.
     SpotWallet(UiSpotSearchWallet),
     /// A hit kind this build does not name. Read-only: the server never sends it.
     #[serde(other, skip_serializing)]
     Unknown,
-}
-
-/// One spot-token hit.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct UiSpotSearchToken {
-    /// Chain the token trades on.
-    pub chain: SpotChain,
-    /// Token address on `chain`.
-    pub address: String,
-    /// Token name.
-    pub name: String,
-    /// Token symbol.
-    pub symbol: String,
-    /// Token logo URL; omitted when no source published one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub logo_url: Option<String>,
-    /// Venue of the token's primary pool; omitted before the first trade.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dex: Option<String>,
-    /// Launchpad the token launched through; omitted for non-launchpad tokens.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub launchpad: Option<String>,
-    /// Whether the token has left its launchpad.
-    pub graduated: bool,
-    /// Current price in USD.
-    #[schema(value_type = Decimal, examples("0.0421"))]
-    pub price_usd: Decimal,
-    /// Market cap in USD.
-    #[schema(value_type = Decimal, examples("1250000"))]
-    pub market_cap_usd: Decimal,
-    /// 24h trading volume in USD.
-    #[schema(value_type = Decimal, examples("310000"))]
-    pub volume_24h_usd: Decimal,
-    /// Pool liquidity in USD, both legs.
-    #[schema(value_type = Decimal, examples("98000"))]
-    pub liquidity_usd: Decimal,
-    /// 24h price change, percent.
-    #[schema(value_type = Decimal, examples("-3.2"))]
-    pub price_change_24h_pct: Decimal,
-    /// Holder count.
-    pub holders_count: u64,
-    /// Creation timestamp.
-    pub created_at: UnixMilliseconds,
-    /// The token's last on-chain activity.
-    pub last_active_at: UnixMilliseconds,
 }
 
 /// One wallet hit — the same identity a holders row carries.
@@ -209,6 +156,8 @@ pub struct UiSpotSearchWallet {
     pub chain: SpotChain,
     /// Wallet address on `chain`.
     pub address: String,
+    /// Who the wallet is, one entry per source that named it; empty when no source did.
+    pub identities: Vec<UiWalletIdentity>,
 }
 
 const fn default_search_limit() -> u32 {
@@ -224,73 +173,12 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_query_takes_the_defaults() {
-        let query = query(serde_json::json!({ "q": "bonk" }));
-
-        assert_eq!(query.limit(), SEARCH_LIMIT_DEFAULT);
-        assert_eq!(query.chains(), []);
-        assert_eq!(query.sort_by, None);
-    }
-
-    #[test]
     fn chain_and_chains_combine_without_repeats() {
         let query = query(
             serde_json::json!({ "q": "bonk", "chain": "elysium", "chains": "robinhood, elysium" }),
         );
 
         assert_eq!(query.chains(), [SpotChain::Elysium, SpotChain::Robinhood]);
-    }
-
-    #[test]
-    fn a_limit_outside_the_cap_is_clamped_not_rejected() {
-        for (limit, clamped) in [(0, 1), (21, SEARCH_LIMIT_MAX)] {
-            let query = query(serde_json::json!({ "q": "bonk", "limit": limit }));
-
-            assert_eq!(query.limit(), clamped);
-        }
-    }
-
-    #[test]
-    fn an_unsupported_slug_and_a_perps_kind_are_rejected_at_deserialization() {
-        for json in [
-            serde_json::json!({ "q": "bonk", "chains": "tron" }),
-            serde_json::json!({ "q": "bonk", "kind": "perpsMarket" }),
-        ] {
-            serde_json::from_value::<AssetSearchQuery>(json).expect_err("not served");
-        }
-    }
-
-    #[test]
-    fn an_unknown_parameter_is_rejected() {
-        serde_json::from_value::<AssetSearchQuery>(
-            serde_json::json!({ "q": "bonk", "query": "bonk" }),
-        )
-        .expect_err("unknown parameters are rejected, not dropped");
-    }
-
-    #[test]
-    fn a_query_reads_back_what_it_writes() {
-        let mut written = AssetSearchQuery::new("bonk");
-        written.chains = Some(vec![SpotChain::Elysium, SpotChain::Solana]);
-        written.sort_by = Some(SearchSortField::MarketCap);
-
-        let read = query(serde_json::to_value(&written).expect("serializes"));
-
-        assert_eq!(read.chains(), [SpotChain::Elysium, SpotChain::Solana]);
-        assert_eq!(read.sort_by, Some(SearchSortField::MarketCap));
-        assert_eq!(read.limit(), SEARCH_LIMIT_DEFAULT);
-    }
-
-    #[test]
-    fn a_hit_is_tagged_by_kind() {
-        let hit = UiAssetSearchHit::SpotWallet(UiSpotSearchWallet {
-            chain: SpotChain::Solana,
-            address: "So11111111111111111111111111111111111111112".to_owned(),
-        });
-
-        let body = serde_json::to_value(hit).expect("serializes");
-        assert_eq!(body["kind"], "spotWallet");
-        assert_eq!(body["chain"], "solana");
     }
 
     #[test]

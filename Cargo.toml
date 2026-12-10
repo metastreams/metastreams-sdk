@@ -3,7 +3,7 @@ resolver = "3"
 members  = ["metastreams-types", "metastreams-sdk"]
 
 [workspace.package]
-version      = "0.5.0"
+version      = "0.6.0"
 edition      = "2024"
 rust-version = "1.93"
 license      = "MIT OR Apache-2.0"
@@ -29,8 +29,9 @@ rust_2018_idioms              = { level = "deny", priority = -1 }
 unused_must_use               = "deny"
 
 [workspace.dependencies]
-metastreams-types = { path = "metastreams-types", version = "0.5.0" }
+metastreams-types = { path = "metastreams-types", version = "0.6.0" }
 
+alloy-primitives  = "1.4"
 bs58              = "0.5.1"
 futures           = "0.3.31"
 reqwest           = { version = "0.13", default-features = false, features = ["json", "rustls"] }

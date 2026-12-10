@@ -5,7 +5,7 @@ The Rust client for the [Metastreams](https://docs.metastreams.io) market-data A
 | Crate | What it is |
 |-------|------------|
 | `metastreams-types` | Every request and response of the API, as serde types. The server and this SDK share them, so the two cannot drift. |
-| `metastreams-sdk` | `MetastreamsProvider`, one method per `/v1` operation, and `StreamConnection`, typed subscriptions over the `/v1/stream` socket. |
+| `metastreams-sdk` | `MetastreamsProvider`, one method per `/v1` operation, `StreamConnection`, typed subscriptions over the `/v1/stream` socket, and `SignerConnection`, the socket that takes an organization's sign requests. |
 
 A consumer that only needs the wire types takes `metastreams-types` alone and pulls in no HTTP or WebSocket stack.
 
@@ -15,7 +15,7 @@ The crates are not on crates.io yet. Take them as a git dependency pinned to a t
 
 ```toml
 [dependencies]
-metastreams-sdk = { git = "https://github.com/metastreams/metastreams-sdk", tag = "v0.3.0" }
+metastreams-sdk = { git = "https://github.com/metastreams/metastreams-sdk", tag = "v0.6.0" }
 tokio           = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -41,6 +41,8 @@ async fn main() -> metastreams_sdk::Result<()> {
     Ok(())
 }
 ```
+
+The `liquidity`, `fee_claim`, `perps`, `rwa` and `x` modules of `metastreams-types` hold the queries and responses of reads that `MetastreamsProvider` has no method for yet.
 
 ## Stream
 
@@ -81,7 +83,25 @@ Neither route is faster from every location. Measure both from where your client
 
 The SDK never reconnects. The server keeps no subscription across sockets and replays nothing, so a reconnect always leaves a gap that only the consumer can fill, from REST. `MetastreamsError::is_transient` says whether the same call can succeed later.
 
-`metastreams-sdk/examples/` holds both programs. Run one with:
+## Orders and signing
+
+A trading key places orders with `order_create`, reads them with `orders`, and cancels one with `order_cancel`. Each placement names an idempotency key: send the same key again after a transport failure, and the order is never placed twice. The `spot.orders` channel sends an order's whole object each time it changes. For a key that cannot trade, every order path answers `NOT_FOUND`.
+
+The server sends each swap's unsigned transaction to the organization's signer: to its callback URL when `signer_settings_set` names one, or else to each open signer socket. `connect_signer` opens one:
+
+```rust
+use metastreams_sdk::SignerEvent;
+
+let mut signer = provider.connect_signer().await?;
+while let Some(event) = signer.next().await {
+    if let SignerEvent::Request(request) = event {
+        // Sign `request.tx` with the wallet's key, then answer with `signer.sign`,
+        // or refuse with `signer.refuse(request.request_id)`.
+    }
+}
+```
+
+`metastreams-sdk/examples/` holds two programs. Run one with:
 
 ```sh
 METASTREAMS_API_KEY=... cargo run -p metastreams-sdk --example token_details

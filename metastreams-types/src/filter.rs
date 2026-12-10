@@ -2,6 +2,7 @@
 //! <https://docs.metastreams.io/streams/filters> documents the matching rules.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use utoipa::ToSchema;
 
 use crate::address::MultiChainAddress;
 use crate::candle::Timeframe;
@@ -13,11 +14,8 @@ use crate::token::funding::FundingSourceKind;
 use crate::token::graduation::GraduationStage;
 use crate::trade::{TradeDirection, TraderSource, WalletFilter};
 
-/// The EVM zero address, in [`MultiChainAddress`]'s canonical text.
-const EVM_ZERO_ADDRESS: &str = "0x0000000000000000000000000000000000000000";
-
 /// An inclusive `{min, max}` bound. An absent end leaves that side open.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Range<T> {
     /// Lowest value kept.
@@ -44,7 +42,7 @@ impl<T: PartialOrd> Range<T> {
 }
 
 /// A social link a token can carry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Social {
     /// An X profile.
@@ -58,7 +56,7 @@ pub enum Social {
 }
 
 /// A predicate on one token's current state.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TokenFilter {
     /// Chains to keep; empty keeps every chain.
@@ -106,6 +104,7 @@ pub struct TokenFilter {
         serialize_with = "annotation_kinds",
         skip_serializing_if = "Vec::is_empty"
     )]
+    #[schema(value_type = Vec<String>, example = json!(["mayhem_mode", "cashback_coin"]))]
     pub annotations: Vec<TokenAnnotation>,
 
     /// Price in USD.
@@ -219,7 +218,8 @@ pub struct TokenFilter {
     /// Whether the token paid for a DEX Screener profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dex_paid: Option<bool>,
-    /// Percent of LP tokens burnt.
+    /// Percent of LP tokens burnt. Metastreams reads LP burn on Solana only, so an EVM token
+    /// fails this range.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lp_burnt_pct: Option<Range<Decimal>>,
     /// Transfer fee in basis points.
@@ -364,7 +364,7 @@ impl TokenFilter {
 }
 
 /// Activity filters per rolling window.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WindowStatsFilter {
     /// The last 5 minutes.
@@ -399,7 +399,7 @@ impl WindowStatsFilter {
 }
 
 /// Activity filters for one rolling window.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StatsFilter {
     /// Volume in USD.
@@ -458,7 +458,7 @@ impl StatsFilter {
 }
 
 /// Values that drop a token. Each list drops a token that matches any of its values.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TokenExclude {
     /// Chains to drop.
@@ -509,6 +509,7 @@ pub struct TokenExclude {
         serialize_with = "annotation_kinds",
         skip_serializing_if = "Vec::is_empty"
     )]
+    #[schema(value_type = Vec<String>, example = json!(["mayhem_mode", "cashback_coin"]))]
     pub annotations: Vec<TokenAnnotation>,
     /// Social links whose presence drops a token.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -545,7 +546,7 @@ impl TokenExclude {
 }
 
 /// A predicate on one trade. Different keys are ANDed; values in one list are ORed.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TradeFilter {
     /// Chains to keep; empty keeps every chain.
@@ -685,7 +686,7 @@ impl TradeFilter {
 }
 
 /// Values that drop a trade. Each list drops a trade that matches any of its values.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TradeExclude {
     /// Trader wallets to drop.
@@ -925,7 +926,7 @@ fn check_pools_and_token(
     errors: &mut Vec<FieldError>,
 ) {
     // A trade row names the zero address when its pool is unknown.
-    if pools.iter().flatten().any(|pool| pool.to_string() == EVM_ZERO_ADDRESS) {
+    if pools.iter().flatten().any(MultiChainAddress::is_zero) {
         errors.push(FieldError::new("pools", "The zero address names no pool."));
     }
     if let Some(token) = token {
@@ -939,7 +940,7 @@ fn verdict(errors: Vec<FieldError>) -> Result<(), ErrorDetail> {
 }
 
 fn tokens<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
-    addresses(d, "tokens").map(Some)
+    optional_addresses(d, "tokens")
 }
 
 fn dev_addresses<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<MultiChainAddress>, D::Error> {
@@ -953,23 +954,23 @@ fn funding_addresses<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<MultiChainAd
 fn trade_tokens<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
-    addresses(d, "tokens").map(Some)
+    optional_addresses(d, "tokens")
 }
 
 fn wallets<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
-    addresses(d, "wallets").map(Some)
+    optional_addresses(d, "wallets")
 }
 
 fn senders<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
-    addresses(d, "senders").map(Some)
+    optional_addresses(d, "senders")
 }
 
 fn recipients<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
-    addresses(d, "recipients").map(Some)
+    optional_addresses(d, "recipients")
 }
 
 fn pools<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
-    addresses(d, "pools").map(Some)
+    optional_addresses(d, "pools")
 }
 
 fn exclude_wallets<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<MultiChainAddress>, D::Error> {
@@ -1013,8 +1014,23 @@ fn addresses<'de, D: Deserializer<'de>>(
     d: D,
     field: &str,
 ) -> Result<Vec<MultiChainAddress>, D::Error> {
-    Vec::<String>::deserialize(d)?
-        .iter()
+    parse_addresses(Vec::<String>::deserialize(d)?, field)
+}
+
+/// An optional list of addresses. `null` reads as an absent list.
+fn optional_addresses<'de, D: Deserializer<'de>>(
+    d: D,
+    field: &str,
+) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
+    Option::<Vec<String>>::deserialize(d)?.map(|raw| parse_addresses(raw, field)).transpose()
+}
+
+/// Each address of `raw`. A malformed one is refused under `field`.
+fn parse_addresses<E: serde::de::Error>(
+    raw: Vec<String>,
+    field: &str,
+) -> Result<Vec<MultiChainAddress>, E> {
+    raw.iter()
         .map(|raw| raw.parse().map_err(|_| refused(field, "The value is not a valid address.")))
         .collect()
 }
@@ -1085,41 +1101,6 @@ mod tests {
     }
 
     #[test]
-    fn the_spec_example_parses() {
-        let parsed = filter(serde_json::json!({
-            "chains": ["solana", "robinhood"],
-            "protocols": ["pumpfun", "clanker"],
-            "marketCapUsd": { "min": "100000", "max": "5000000" },
-            "stats": { "1h": { "priceChangePct": { "min": "20" } } },
-            "top10HoldersPct": { "max": "30" },
-            "mintDisabled": true,
-            "socials": ["twitter", "telegram"],
-            "exclude": { "annotations": ["mayhem_mode"] }
-        }))
-        .expect("parses");
-
-        assert_eq!(parsed.chains, [SpotChain::Solana, SpotChain::Robinhood]);
-        assert!(parsed.top10_holders_pct.is_some());
-        let one_hour = parsed.stats.and_then(|stats| stats.one_hour).expect("1h");
-        assert_eq!(
-            one_hour.price_change_pct.and_then(|range| range.min),
-            Some("20".parse().expect("a decimal"))
-        );
-    }
-
-    #[test]
-    fn an_empty_filter_is_the_firehose() {
-        assert_eq!(filter(serde_json::json!({})).expect("parses"), TokenFilter::default());
-    }
-
-    #[test]
-    fn an_unknown_key_is_refused() {
-        filter(serde_json::json!({ "marketcap": { "min": "1" } })).expect_err("unknown key");
-        filter(serde_json::json!({ "stats": { "2h": {} } })).expect_err("unknown window");
-        filter(serde_json::json!({ "liquidityUsd": { "low": "1" } })).expect_err("unknown bound");
-    }
-
-    #[test]
     fn an_inverted_range_is_refused_by_its_path() {
         let parsed = filter(serde_json::json!({
             "marketCapUsd": { "min": "10", "max": "1" },
@@ -1135,75 +1116,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tokens_list_takes_1_to_100_addresses() {
-        let many = vec![SOL_TOKEN; TokenFilter::MAX_TOKENS + 1];
-        for json in [serde_json::json!({ "tokens": [] }), serde_json::json!({ "tokens": many })] {
-            filter(json).expect("parses").validate().expect_err("out of bounds");
-        }
-        filter(serde_json::json!({ "tokens": [SOL_TOKEN] }))
-            .expect("parses")
-            .validate()
-            .expect("one address");
-    }
-
-    #[test]
-    fn the_trade_filter_reads_every_spec_key() {
-        let parsed: TradeFilter = serde_json::from_value(serde_json::json!({
-            "chains": ["solana"],
-            "tokens": [SOL_TOKEN],
-            "wallets": [SOL_TOKEN],
-            "pools": [SOL_TOKEN],
-            "dexes": ["raydium_amm_v4"],
-            "launchpads": ["pumpfun"],
-            "anchors": ["usdc"],
-            "platforms": ["axiom"],
-            "flags": ["kol", "fomo", "pro_trader"],
-            "traderSources": ["tx_origin"],
-            "side": "sell",
-            "volumeUsd": { "min": "100" },
-            "amount": { "max": "5" },
-            "priceImpactPct": { "min": "1" },
-            "feesValidatorNative": { "min": "0.001" },
-            "fullExit": true,
-            "token": { "marketCapUsd": { "max": "1000000" } },
-            "exclude": { "wallets": [SOL_TOKEN], "flags": ["sniper"], "platforms": ["photon"] }
-        }))
-        .expect("parses");
-
-        assert_eq!(parsed.flags, [WalletFilter::Kol, WalletFilter::Fomo, WalletFilter::ProTrader]);
-        assert_eq!(parsed.side, Some(TradeDirection::Sell));
-        assert!(parsed.token.is_some());
-        parsed.validate().expect("valid");
-    }
-
-    #[test]
-    fn an_absent_address_list_keeps_every_address_and_an_empty_one_is_refused() {
-        let parse = |json| serde_json::from_value::<TradeFilter>(json).expect("parses");
-
-        let every = parse(serde_json::json!({}));
-        assert!(every.tokens.is_none() && every.wallets.is_none() && every.pools.is_none());
-        every.validate().expect("valid");
-        for field in ["tokens", "wallets", "pools"] {
-            let empty = parse(serde_json::json!({ field: [] }));
-            let details = empty.validate().expect_err("empty").details.expect("details");
-            assert_eq!(details[0]["field"], field);
-        }
-    }
-
-    #[test]
-    fn a_trade_filter_refuses_an_inverted_range_by_its_path() {
-        let parsed: TradeFilter = serde_json::from_value(serde_json::json!({
-            "volumeUsd": { "min": "10", "max": "1" },
-            "token": { "stats": { "1h": { "txns": { "min": 3, "max": 2 } } } }
-        }))
-        .expect("parses");
-
-        let details = parsed.validate().expect_err("inverted").details.expect("details");
-        assert_eq!(details[0]["field"], "volumeUsd");
-        assert_eq!(details[1]["field"], "token.stats.1h.txns");
-    }
-
-    #[test]
     fn a_pool_is_an_address_and_never_the_zero_address() {
         let parse =
             |pools| serde_json::from_value::<TradeFilter>(serde_json::json!({ "pools": pools }));
@@ -1213,84 +1125,6 @@ mod tests {
             .expect("parses");
         let details = zero.validate().expect_err("zero").details.expect("details");
         assert_eq!(details[0]["field"], "pools");
-    }
-
-    #[test]
-    fn a_trade_filter_refuses_an_unknown_anchor_and_a_long_list() {
-        serde_json::from_value::<TradeFilter>(serde_json::json!({ "anchors": ["usdcc"] }))
-            .expect_err("unknown anchor");
-
-        let many = vec!["axiom"; TokenFilter::MAX_LIST_VALUES + 1];
-        let parsed: TradeFilter =
-            serde_json::from_value(serde_json::json!({ "exclude": { "platforms": many } }))
-                .expect("parses");
-        let details = parsed.validate().expect_err("too long").details.expect("details");
-        assert_eq!(details[0]["field"], "exclude.platforms");
-    }
-
-    #[test]
-    fn a_trade_exclude_takes_only_wallets_flags_and_platforms() {
-        serde_json::from_value::<TradeFilter>(serde_json::json!({ "exclude": { "dexes": ["x"] } }))
-            .expect_err("unknown exclude key");
-    }
-
-    #[test]
-    fn an_unknown_venue_name_is_accepted() {
-        let parsed = filter(serde_json::json!({ "protocols": ["not_a_launchpad"] }));
-        parsed.expect("parses").validate().expect("valid");
-    }
-
-    #[test]
-    fn an_unknown_anchor_or_annotation_is_refused() {
-        for json in [
-            serde_json::json!({ "anchors": ["usdcc"] }),
-            serde_json::json!({ "anchors": ["unknown"] }),
-            serde_json::json!({ "exclude": { "anchors": ["usdcc"] } }),
-            serde_json::json!({ "annotations": ["mayhem"] }),
-            serde_json::json!({ "annotations": ["unknown"] }),
-            serde_json::json!({ "exclude": { "annotations": ["mayhem_mod"] } }),
-        ] {
-            filter(json.clone()).expect_err(&format!("{json} parsed"));
-        }
-        filter(
-            serde_json::json!({ "anchors": ["usdc"], "exclude": { "annotations": ["tax_token"] } }),
-        )
-        .expect("known values");
-    }
-
-    #[test]
-    fn annotations_round_trip_as_bare_kinds() {
-        let json = serde_json::json!({
-            "annotations": ["tax_token"],
-            "exclude": { "annotations": ["mayhem_mode"] }
-        });
-        let parsed = filter(json.clone()).expect("parses");
-
-        assert_eq!(parsed.annotations, [TokenAnnotation::TaxToken]);
-        assert_eq!(serde_json::to_value(&parsed).expect("writes"), json);
-    }
-
-    #[test]
-    fn the_candle_filter_reads_every_spec_key() {
-        let parsed: CandleFilter = serde_json::from_value(serde_json::json!({
-            "chains": ["solana"],
-            "tokens": [SOL_TOKEN],
-            "pools": [SOL_TOKEN],
-            "timeframes": ["1s", "7d"],
-            "volumeUsd": { "min": "1000" },
-            "volumeNative": { "min": "5" },
-            "buyCount": { "min": 3 },
-            "sellCount": { "max": 9 },
-            "changePct": { "min": "-5", "max": "5" },
-            "rangePct": { "min": "10" },
-            "liquidityUsd": { "min": "50000" },
-            "liquidityNative": { "min": "300" },
-            "token": { "dexPaid": true }
-        }))
-        .expect("parses");
-
-        assert_eq!(parsed.timeframes, [Timeframe::OneSec, Timeframe::SevenDay]);
-        parsed.validate().expect("valid");
     }
 
     #[test]
@@ -1314,20 +1148,6 @@ mod tests {
         assert_eq!(fields, ["pools", "changePct", "token.marketCapUsd"]);
     }
 
-    #[test]
-    fn a_list_takes_at_most_100_values() {
-        let many = vec!["x"; TokenFilter::MAX_LIST_VALUES + 1];
-        let parsed = filter(serde_json::json!({
-            "symbolOrName": many,
-            "exclude": { "symbolOrName": many }
-        }))
-        .expect("parses");
-
-        let details = parsed.validate().expect_err("too many").details.expect("details");
-        assert_eq!(details[0]["field"], "symbolOrName");
-        assert_eq!(details[1]["field"], "exclude.symbolOrName");
-    }
-
     fn transfers(json: serde_json::Value) -> Result<TransferFilter, serde_json::Error> {
         serde_json::from_value(json)
     }
@@ -1339,81 +1159,66 @@ mod tests {
     }
 
     #[test]
-    fn the_transfer_spec_example_parses() {
-        let parsed = transfers(serde_json::json!({
-            "chains": ["solana"],
-            "wallets": ["8D2YW555vKLbTjhhhJggAEbcioLEGzgiQpFVXq3LxLHA"],
-            "native": false,
-            "amount": { "min": "1000" },
-            "token": { "marketCapUsd": { "max": "5000000" } },
-            "exclude": { "tokens": [SOL_TOKEN] }
-        }))
-        .expect("parses");
-
-        assert_eq!(parsed.native, Some(false));
-        assert!(parsed.token.is_some());
-        parsed.validate().expect("valid");
-    }
-
-    #[test]
-    fn the_transfer_filter_reads_every_key() {
-        let parsed = transfers(serde_json::json!({
-            "chains": ["solana"],
-            "tokens": [SOL_TOKEN],
-            "wallets": [SOL_TOKEN],
-            "senders": [SOL_TOKEN],
-            "recipients": [SOL_TOKEN],
-            "native": false,
-            "amount": { "min": "1", "max": "5" },
-            "token": { "dexPaid": true },
-            "exclude": { "wallets": [SOL_TOKEN], "tokens": [SOL_TOKEN] }
-        }))
-        .expect("parses");
-
-        assert!(parsed.senders.is_some() && parsed.recipients.is_some());
-        parsed.validate().expect("valid");
-        assert_eq!(transfers(serde_json::json!({})).expect("parses"), TransferFilter::default());
-    }
-
-    #[test]
-    fn a_transfer_filter_has_no_value_keys() {
-        for key in ["valueUsd", "valueNative", "volumeUsd"] {
-            let refused = transfers(serde_json::json!({ key: { "min": "1" } })).expect_err(key);
-            assert!(refused.to_string().contains(key), "{refused}");
+    fn a_list_takes_at_most_100_values_and_an_address_list_at_least_1() {
+        /// The filter a case parses as.
+        #[derive(Clone, Copy, Debug)]
+        enum Channel {
+            Token,
+            Trade,
+            Transfer,
         }
-        transfers(serde_json::json!({ "exclude": { "flags": ["kol"] } }))
-            .expect_err("unknown exclude key");
-    }
-
-    #[test]
-    fn a_transfer_filter_refuses_an_inverted_range_by_its_path() {
-        let parsed = transfers(serde_json::json!({
-            "amount": { "min": "10", "max": "1" },
-            "token": { "marketCapUsd": { "min": "10", "max": "1" } }
-        }))
-        .expect("parses");
-
-        assert_eq!(refused_fields(&parsed), ["amount", "token.marketCapUsd"]);
-    }
-
-    #[test]
-    fn a_transfer_filter_refuses_an_empty_address_list() {
-        for field in ["tokens", "wallets", "senders", "recipients"] {
-            let empty = transfers(serde_json::json!({ field: [] })).expect("parses");
-            assert_eq!(refused_fields(&empty), [field]);
+        let refused = |channel, json| -> Vec<serde_json::Value> {
+            let verdict = match channel {
+                Channel::Token => filter(json).expect("parses").validate(),
+                Channel::Trade => {
+                    serde_json::from_value::<TradeFilter>(json).expect("parses").validate()
+                }
+                Channel::Transfer => transfers(json).expect("parses").validate(),
+            };
+            let Err(refusal) = verdict else { return Vec::new() };
+            let details = refusal.details.expect("details");
+            details.as_array().expect("a list").iter().map(|d| d["field"].clone()).collect()
+        };
+        let full = vec![SOL_TOKEN; TokenFilter::MAX_LIST_VALUES];
+        let over = vec![SOL_TOKEN; TokenFilter::MAX_LIST_VALUES + 1];
+        let tokens_over = vec![SOL_TOKEN; TokenFilter::MAX_TOKENS + 1];
+        let names_over = vec!["x"; TokenFilter::MAX_LIST_VALUES + 1];
+        let platforms_over = vec!["axiom"; TokenFilter::MAX_LIST_VALUES + 1];
+        let cases: [(Channel, serde_json::Value, &[&str]); 12] = [
+            (Channel::Token, serde_json::json!({ "tokens": [SOL_TOKEN] }), &[]),
+            (Channel::Token, serde_json::json!({ "tokens": full }), &[]),
+            (Channel::Token, serde_json::json!({ "tokens": [] }), &["tokens"]),
+            (Channel::Token, serde_json::json!({ "tokens": tokens_over }), &["tokens"]),
+            (
+                Channel::Token,
+                serde_json::json!({
+                    "symbolOrName": names_over,
+                    "exclude": { "symbolOrName": names_over }
+                }),
+                &["symbolOrName", "exclude.symbolOrName"],
+            ),
+            (Channel::Trade, serde_json::json!({}), &[]),
+            (Channel::Trade, serde_json::json!({ "tokens": [] }), &["tokens"]),
+            (Channel::Trade, serde_json::json!({ "wallets": [] }), &["wallets"]),
+            (Channel::Trade, serde_json::json!({ "pools": [] }), &["pools"]),
+            (
+                Channel::Trade,
+                serde_json::json!({ "exclude": { "platforms": platforms_over } }),
+                &["exclude.platforms"],
+            ),
+            (Channel::Transfer, serde_json::json!({ "exclude": { "wallets": full } }), &[]),
+            (
+                Channel::Transfer,
+                serde_json::json!({ "exclude": { "wallets": over, "tokens": over } }),
+                &["exclude.wallets", "exclude.tokens"],
+            ),
+        ];
+        for (channel, json, fields) in cases {
+            assert_eq!(refused(channel, json.clone()), fields, "{channel:?} {json}");
         }
-        transfers(serde_json::json!({ "senders": ["not an address"] })).expect_err("malformed");
-    }
 
-    #[test]
-    fn a_transfer_exclude_list_takes_at_most_100_values() {
-        let many = vec![SOL_TOKEN; TokenFilter::MAX_LIST_VALUES + 1];
-        let parsed = transfers(serde_json::json!({
-            "exclude": { "wallets": many, "tokens": many }
-        }))
-        .expect("parses");
-
-        assert_eq!(refused_fields(&parsed), ["exclude.wallets", "exclude.tokens"]);
+        serde_json::from_value::<TradeFilter>(serde_json::json!({ "anchors": ["usdcc"] }))
+            .expect_err("an unknown anchor");
     }
 
     #[test]

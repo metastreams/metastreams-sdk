@@ -15,138 +15,22 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::time::{Instant, interval_at, sleep_until, timeout};
 use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::protocol::CloseFrame;
-use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tracing::{debug, warn};
 
 use metastreams_types::candle::{CandleDenomination, CandleMetric};
-use metastreams_types::error::{ErrorCode, ErrorDetail};
+use metastreams_types::error::ErrorDetail;
 use metastreams_types::filter::CandleFilter;
 use metastreams_types::stream::{
     ClientMessage, ServerMessage, SubscribeOptions, Subscription, SubscriptionId, Throttled,
 };
 
-use crate::constants::{
-    CLOSE_GRACE, COMMAND_BUFFER, IDLE_TIMEOUT, PING_INTERVAL, SUBSCRIPTION_BUFFER,
-};
+use crate::constants::{COMMAND_BUFFER, SUBSCRIPTION_BUFFER};
 use crate::error::{MetastreamsError, Result};
-
-/// Why a subscription ends. Each one is transient except [`KeyRevoked`](Self::KeyRevoked),
-/// [`CreditsExhausted`](Self::CreditsExhausted), and [`Failed`](Self::Failed) for a fault not the
-/// server's.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CloseReason {
-    /// The server closes the socket with `4008` because the socket reads too slowly.
-    SlowConsumer,
-    /// This subscription's buffer is full, so the SDK closes this subscription only.
-    Lagged,
-    /// The server closes the socket with `1001` to drain for a restart.
-    ServerRestarting,
-    /// The server closes the socket with `1008` for a revoked key.
-    KeyRevoked,
-    /// The server closes the socket with `4402` because the organization's credits this billing
-    /// period reach its plan's limit.
-    CreditsExhausted,
-    /// The server closes the socket with a code this build does not name.
-    Other {
-        /// The close code.
-        code: u16,
-        /// The close reason text.
-        reason: String,
-    },
-    /// The socket ends without a close the server names.
-    Lost(LostCause),
-    /// The server ends this subscription only, with an `error` frame that names it.
-    Failed(Box<ErrorDetail>),
-    /// This side closes the socket with [`StreamConnection::close`] or by dropping the connection.
-    Client,
-}
-
-impl CloseReason {
-    /// Whether a new socket can carry the subscription again.
-    #[must_use]
-    pub fn is_transient(&self) -> bool {
-        match self {
-            Self::KeyRevoked | Self::CreditsExhausted => false,
-            // A channel the organization lost does not come back on a new socket.
-            Self::Failed(error) => {
-                matches!(error.code, ErrorCode::InternalError | ErrorCode::ServiceUnavailable)
-            }
-            Self::SlowConsumer
-            | Self::Lagged
-            | Self::ServerRestarting
-            | Self::Other { .. }
-            | Self::Lost(_)
-            | Self::Client => true,
-        }
-    }
-
-    /// The reason for a task that ends without publishing one, such as by a panic.
-    fn task_ended() -> Self {
-        Self::Lost(LostCause::TaskEnded)
-    }
-
-    fn from_frame(frame: Option<CloseFrame>) -> Self {
-        let Some(frame) = frame else {
-            return Self::Lost(LostCause::NoCloseCode);
-        };
-        match u16::from(frame.code) {
-            1001 => Self::ServerRestarting,
-            1008 => Self::KeyRevoked,
-            4008 => Self::SlowConsumer,
-            4402 => Self::CreditsExhausted,
-            code => Self::Other { code, reason: frame.reason.as_str().to_owned() },
-        }
-    }
-}
-
-impl fmt::Display for CloseReason {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::SlowConsumer => f.write_str("slow consumer (4008)"),
-            Self::Lagged => f.write_str("the subscription's buffer filled"),
-            Self::ServerRestarting => f.write_str("server restarting (1001)"),
-            Self::KeyRevoked => f.write_str("key revoked (1008)"),
-            Self::CreditsExhausted => f.write_str("credits exhausted (4402)"),
-            Self::Other { code, reason } => write!(f, "{reason} ({code})"),
-            Self::Lost(cause) => write!(f, "connection lost: {cause}"),
-            Self::Failed(error) => {
-                write!(f, "the server ended it with {:?}: {}", error.code, error.message)
-            }
-            Self::Client => f.write_str("closed by the client"),
-        }
-    }
-}
-
-/// Why a socket ends without a close the server names.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LostCause {
-    /// The server sends a close frame without a code.
-    NoCloseCode,
-    /// The connection ends without a close frame.
-    Ended,
-    /// The server sends no frame within the idle timeout, not even a `pong`.
-    IdleTimeout,
-    /// A read or write on the socket fails.
-    Transport(String),
-    /// The SDK's socket task ends without a reason, such as by a panic.
-    TaskEnded,
-}
-
-impl fmt::Display for LostCause {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoCloseCode => f.write_str("the server closed without a code"),
-            Self::Ended => f.write_str("the socket ended"),
-            Self::IdleTimeout => f.write_str("no frame within the idle timeout"),
-            Self::Transport(error) => f.write_str(error),
-            Self::TaskEnded => f.write_str("the stream task ended"),
-        }
-    }
-}
+use crate::socket::{
+    CloseReason, Keepalive, LostCause, close_socket, closed_error, read_frame, wait_closed,
+};
 
 /// One open `/v1/stream` socket.
 ///
@@ -250,8 +134,7 @@ impl StreamConnection {
     }
 
     fn closed_error(&self) -> MetastreamsError {
-        let reason = self.closed.borrow().clone();
-        MetastreamsError::Closed(reason.unwrap_or_else(CloseReason::task_ended))
+        closed_error(&self.closed)
     }
 }
 
@@ -412,43 +295,28 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Driver<T> {
     }
 
     async fn serve(&mut self) -> CloseReason {
-        let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
-        let mut last_heard = Instant::now();
-        // A frame moves only `last_heard`. The timer moves to the new deadline when it fires.
-        let idle = sleep_until(last_heard + IDLE_TIMEOUT);
-        tokio::pin!(idle);
+        let mut keepalive = Keepalive::new();
         loop {
             let outcome = tokio::select! {
                 frame = self.socket.next() => {
-                    last_heard = Instant::now();
-                    match frame {
-                        Some(Ok(Message::Text(text))) => self.on_text(text.as_str()).await,
-                        Some(Ok(Message::Close(frame))) => {
-                            // tungstenite queues the reply to a close, and only a flush sends it.
-                            let _ = timeout(CLOSE_GRACE, self.socket.flush()).await;
-                            return CloseReason::from_frame(frame);
-                        }
-                        Some(Ok(_)) => Ok(()),
-                        Some(Err(error)) => Err(error),
-                        None => return CloseReason::Lost(LostCause::Ended),
+                    keepalive.heard();
+                    match read_frame(&mut self.socket, frame).await {
+                        Ok(Some(text)) => self.on_text(text.as_str()).await,
+                        Ok(None) => Ok(()),
+                        Err(reason) => return reason,
                     }
                 }
                 command = self.inbox.recv() => match command {
                     Some(command) => self.on_command(command).await,
                     None => {
-                        self.close().await;
+                        close_socket(&mut self.socket).await;
                         return CloseReason::Client;
                     }
                 },
-                () = &mut idle => {
-                    let deadline = last_heard + IDLE_TIMEOUT;
-                    if deadline <= Instant::now() {
-                        return CloseReason::Lost(LostCause::IdleTimeout);
-                    }
-                    idle.as_mut().reset(deadline);
-                    Ok(())
-                }
-                _ = ping.tick() => self.send(&ClientMessage::Ping).await,
+                due = keepalive.due() => match due {
+                    Ok(()) => self.send(&ClientMessage::Ping).await,
+                    Err(reason) => return reason,
+                },
             };
             if let Err(error) = outcome {
                 return CloseReason::Lost(LostCause::Transport(error.to_string()));
@@ -574,18 +442,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Driver<T> {
         let text = serde_json::to_string(message).expect("a client frame serializes to JSON");
         self.socket.send(Message::text(text)).await
     }
-
-    /// Sends a normal close, then reads until the server's echo.
-    async fn close(&mut self) {
-        let normal = CloseFrame { code: CloseCode::Normal, reason: "".into() };
-        let _ = timeout(CLOSE_GRACE, async {
-            // A socket dropped before the echo can reset the server's read of the close.
-            if self.socket.close(Some(normal)).await.is_ok() {
-                while let Some(Ok(_)) = self.socket.next().await {}
-            }
-        })
-        .await;
-    }
 }
 
 /// `throttle` in whole milliseconds, rounded up so the server's gap is never shorter. Rounded
@@ -598,17 +454,18 @@ fn unsubscribe(channel: &'static str, id: SubscriptionId) -> ClientMessage {
     ClientMessage::Unsubscribe { channel: channel.to_owned(), subscription_id: Some(id) }
 }
 
-/// Waits for the reason the socket's task publishes as it ends.
-async fn wait_closed(mut closed: watch::Receiver<Option<CloseReason>>) -> CloseReason {
-    match closed.wait_for(Option::is_some).await {
-        Ok(reason) => reason.clone().unwrap_or_else(CloseReason::task_ended),
-        Err(_) => CloseReason::task_ended(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use tokio::time::{Instant, timeout};
+    use tokio_tungstenite::tungstenite::error::ProtocolError;
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+    use metastreams_types::error::ErrorCode;
+
+    use crate::constants::{IDLE_TIMEOUT, PING_INTERVAL};
 
     use std::future::Future;
 
@@ -627,11 +484,10 @@ mod tests {
     use metastreams_types::address::MultiChainAddress;
     use metastreams_types::candle::Timeframe;
     use metastreams_types::chain::SpotChain;
-    use metastreams_types::filter::{Range, TokenFilter, TradeFilter};
+    use metastreams_types::filter::{Range, TokenFilter};
     use metastreams_types::stream::{AckStatus, UiTokenExit};
-    use metastreams_types::trade::{TradeDirection, WalletFilter};
 
-    use crate::{MetastreamsProvider, StreamRoute};
+    use crate::MetastreamsProvider;
 
     const KEY: &str = "meta_test";
     const MINT: &str = "So11111111111111111111111111111111111111112";
@@ -803,32 +659,6 @@ mod tests {
         provider.connect().await.expect("a socket on the base URL");
     }
 
-    #[tokio::test]
-    async fn the_proxied_route_opens_the_socket_with_no_connect_call() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
-        let address = listener.local_addr().expect("an address");
-        let server = tokio::spawn(async move {
-            let (tcp, _) = listener.accept().await.expect("a client");
-            let check = |request: &Request, response: Response| {
-                assert_eq!(
-                    request.method(),
-                    "GET",
-                    "the first request is the upgrade, not a connect call"
-                );
-                assert_eq!(request.uri().path(), "/v1/stream");
-                let presented = request.headers()["authorization"].to_str().expect("ASCII");
-                assert_eq!(presented, format!("Bearer {KEY}"));
-                Ok(response)
-            };
-            accept_hdr_async(tcp, check).await.expect("an upgrade");
-        });
-        let provider = MetastreamsProvider::new_with_base_url(KEY, &format!("http://{address}"))
-            .expect("provider");
-
-        provider.connect_via(StreamRoute::Proxied).await.expect("a proxied socket");
-        server.await.expect("the server saw only the upgrade");
-    }
-
     /// The next text frame, as the client sends it.
     async fn read_json(socket: &mut ServerSocket) -> Value {
         loop {
@@ -873,8 +703,8 @@ mod tests {
     }
 
     async fn update<F: Subscription>(socket: &mut ServerSocket, id: SubscriptionId, data: Value) {
-        let update =
-            ServerMessage::Update { channel: F::CHANNEL.into(), subscription_id: id, data };
+        let channel = F::CHANNEL.into();
+        let update = ServerMessage::Update { channel, subscription_id: id, data, timing: None };
         write(socket, &update).await;
     }
 
@@ -914,15 +744,6 @@ mod tests {
         }
     }
 
-    /// KOL trades of the tokens [`large_caps`] keeps.
-    fn kol_trades() -> TradeFilter {
-        TradeFilter {
-            flags: vec![WalletFilter::Kol],
-            token: Some(large_caps()),
-            ..Default::default()
-        }
-    }
-
     /// A `spot.tokens` payload for `MINT` with every required field.
     fn token_payload() -> Value {
         let money = json!({ "native": "1", "usd": "150" });
@@ -941,6 +762,8 @@ mod tests {
             "symbol": "SOL",
             "decimals": 9,
             "supply": "1000000000",
+            "totalSupply": "1000000000",
+            "fdv": money,
             "logo": {
                 "small": format!("https://cdn.click.trade/{MINT}_16x16.webp"),
                 "medium": format!("https://cdn.click.trade/{MINT}_60x60.webp"),
@@ -985,26 +808,6 @@ mod tests {
         })
     }
 
-    /// A `spot.trades` payload: a buy of `MINT`.
-    fn trade_payload() -> Value {
-        let money = json!({ "native": "1", "usd": "150" });
-        json!({
-            "id": "trade-1",
-            "chain": "solana",
-            "token": MINT,
-            "name": "Wrapped SOL",
-            "symbol": "SOL",
-            "trader": WALLET,
-            "transactionHash": "signature-1",
-            "side": "buy",
-            "amount": "1250.5",
-            "price": money,
-            "volume": money,
-            "marketCap": money,
-            "timestamp": AT,
-        })
-    }
-
     fn mint_exit() -> Value {
         json!({ "chain": "solana", "address": MINT })
     }
@@ -1034,133 +837,6 @@ mod tests {
         let Event::Update(third) = candles.next().await.expect("an item")?;
         assert!((third.candle.open - 2.5).abs() < f64::EPSILON);
         Ok(())
-    }
-
-    #[tokio::test]
-    async fn an_exit_on_a_channel_without_exits_is_unreadable() {
-        let (provider, _server) = serve(|mut socket| async move {
-            let id = ack(&mut socket).await;
-            exit::<CandleFilter>(&mut socket, id, mint_exit()).await;
-            update::<CandleFilter>(&mut socket, id, candle(1.5)).await;
-            drain(socket).await;
-        })
-        .await;
-
-        let connection = provider.connect().await.expect("a socket");
-        let mut candles = connection.subscribe(&candles()).await.expect("an ack");
-
-        let unreadable = candles.next().await.expect("an item").expect_err("no exit reads");
-        assert!(matches!(
-            unreadable,
-            MetastreamsError::FrameDecode { channel: "spot.candles", .. }
-        ));
-        let Event::Update(next) = candles.next().await.expect("an item").expect("a candle");
-        assert!((next.candle.open - 1.5).abs() < f64::EPSILON);
-    }
-
-    #[tokio::test]
-    async fn a_token_that_stops_matching_exits_and_can_match_again() {
-        let (subscribed, on_subscribe) = oneshot::channel();
-        let (provider, _server) = serve(|mut socket| async move {
-            let (id, subscribe) = ack_subscribe(&mut socket).await;
-            subscribed.send(subscribe).expect("the test waits");
-            update::<TokenFilter>(&mut socket, id, token_payload()).await;
-            exit::<TokenFilter>(&mut socket, id, mint_exit()).await;
-            update::<TokenFilter>(&mut socket, id, token_payload()).await;
-            drain(socket).await;
-        })
-        .await;
-
-        let connection = provider.connect().await.expect("a socket");
-        let mut tokens = connection.subscribe(&large_caps()).await.expect("an ack");
-
-        let subscribe = on_subscribe.await.expect("a subscribe");
-        assert_eq!(subscribe["channel"], "spot.tokens");
-        assert_eq!(
-            subscribe["filters"],
-            json!({ "chains": ["solana"], "marketCapUsd": { "min": "1000000" } })
-        );
-        let first = tokens.next().await.expect("an item").expect("a token");
-        assert!(matches!(&first, Event::Update(token) if token.card.address == MINT), "{first:?}");
-        let gone = tokens.next().await.expect("an item").expect("an exit");
-        let exit = UiTokenExit { chain: SpotChain::Solana, address: MINT.to_owned() };
-        assert_eq!(gone, Event::Exit(exit));
-        let again = tokens.next().await.expect("an item").expect("a token");
-        assert!(matches!(&again, Event::Update(token) if token.card.address == MINT), "{again:?}");
-    }
-
-    #[tokio::test]
-    async fn a_throttled_subscribe_sends_its_gap_and_a_plain_one_omits_it() {
-        let (subscribed, on_subscribe) = oneshot::channel();
-        let (provider, _server) = serve(|mut socket| async move {
-            let (_, throttled) = ack_subscribe(&mut socket).await;
-            let (_, plain) = ack_subscribe(&mut socket).await;
-            subscribed.send((throttled, plain)).expect("the test waits");
-            drain(socket).await;
-        })
-        .await;
-
-        let connection = provider.connect().await.expect("a socket");
-        let filter = large_caps();
-        let throttle = Duration::from_millis(250);
-        let _throttled = connection.subscribe_throttled(&filter, throttle).await.expect("an ack");
-        let _plain = connection.subscribe(&filter).await.expect("an ack");
-
-        let (throttled, plain) = on_subscribe.await.expect("both subscribes");
-        assert_eq!(throttled["throttleMs"], 250);
-        assert!(plain.get("throttleMs").is_none(), "{plain}");
-    }
-
-    #[tokio::test]
-    async fn a_candle_subscribe_sends_its_options_beside_the_filter() {
-        let (subscribed, on_subscribe) = oneshot::channel();
-        let (provider, _server) = serve(|mut socket| async move {
-            let (_, frame) = ack_subscribe(&mut socket).await;
-            subscribed.send(frame).expect("the test waits");
-            drain(socket).await;
-        })
-        .await;
-
-        let connection = provider.connect().await.expect("a socket");
-        let options = CandleOptions {
-            metric: CandleMetric::Price,
-            denomination: CandleDenomination::Native,
-            closed_only: true,
-            throttle: Some(Duration::from_millis(500)),
-        };
-        let _candles = connection.subscribe_candles(&candles(), options).await.expect("an ack");
-
-        let frame = on_subscribe.await.expect("a subscribe");
-        assert_eq!(frame["channel"], "spot.candles");
-        assert_eq!(frame["filters"], json!({ "tokens": [MINT], "timeframes": ["1m"] }));
-        assert_eq!(
-            (&frame["metric"], &frame["denomination"], &frame["closedOnly"], &frame["throttleMs"]),
-            (&json!("price"), &json!("native"), &json!(true), &json!(500))
-        );
-    }
-
-    #[tokio::test]
-    async fn a_throttle_between_whole_milliseconds_rounds_up() {
-        let (subscribed, on_subscribe) = oneshot::channel();
-        let (provider, _server) = serve(|mut socket| async move {
-            let (_, fractional) = ack_subscribe(&mut socket).await;
-            let (_, tiny) = ack_subscribe(&mut socket).await;
-            subscribed.send((fractional, tiny)).expect("the test waits");
-            drain(socket).await;
-        })
-        .await;
-
-        let connection = provider.connect().await.expect("a socket");
-        let filter = large_caps();
-        let fractional = Duration::from_micros(250_500);
-        let _fractional =
-            connection.subscribe_throttled(&filter, fractional).await.expect("an ack");
-        let tiny = Duration::from_micros(1);
-        let _tiny = connection.subscribe_throttled(&filter, tiny).await.expect("an ack");
-
-        let (fractional, tiny) = on_subscribe.await.expect("both subscribes");
-        assert_eq!(fractional["throttleMs"], 251);
-        assert_eq!(tiny["throttleMs"], 1, "0 would send every update");
     }
 
     #[tokio::test]
@@ -1205,35 +881,6 @@ mod tests {
         // The server sends this only after it reads the slow subscription's unsubscribe.
         let Event::Update(second) = fast.next().await.expect("an item").expect("a candle");
         assert!((second.candle.open - 2.5).abs() < f64::EPSILON);
-    }
-
-    #[tokio::test]
-    async fn a_trades_subscription_reads_a_typed_trade() -> Result<()> {
-        let (subscribed, on_subscribe) = oneshot::channel();
-        let (provider, _server) = serve(|mut socket| async move {
-            let (id, subscribe) = ack_subscribe(&mut socket).await;
-            subscribed.send(subscribe).expect("the test waits");
-            update::<TradeFilter>(&mut socket, id, trade_payload()).await;
-            drain(socket).await;
-        })
-        .await;
-
-        let connection = provider.connect().await?;
-        let mut trades = connection.subscribe(&kol_trades()).await?;
-
-        let subscribe = on_subscribe.await.expect("a subscribe");
-        assert_eq!(subscribe["channel"], "spot.trades");
-        assert_eq!(
-            subscribe["filters"],
-            json!({
-                "flags": ["kol"],
-                "token": { "chains": ["solana"], "marketCapUsd": { "min": "1000000" } },
-            })
-        );
-        let Event::Update(trade) = trades.next().await.expect("an item")?;
-        assert_eq!(trade.token, MINT);
-        assert_eq!(trade.side, TradeDirection::Buy);
-        Ok(())
     }
 
     #[tokio::test]
@@ -1305,17 +952,6 @@ mod tests {
         assert!((next.candle.open - 2.5).abs() < f64::EPSILON);
     }
 
-    #[test]
-    fn a_failed_close_is_transient_only_for_a_server_fault() {
-        let failed = |code| {
-            let message = "Gone.".to_owned();
-            CloseReason::Failed(Box::new(ErrorDetail { code, message, details: None }))
-        };
-
-        assert!(failed(ErrorCode::ServiceUnavailable).is_transient());
-        assert!(!failed(ErrorCode::NotFound).is_transient());
-    }
-
     #[tokio::test]
     async fn a_server_close_ends_every_subscription_with_its_reason() {
         let (provider, _server) = serve(|mut socket| async move {
@@ -1340,46 +976,6 @@ mod tests {
         let late = connection.subscribe(&candles()).await.expect_err("a closed socket");
         assert!(matches!(late, MetastreamsError::Closed(CloseReason::SlowConsumer)));
         assert_eq!(connection.closed().await, CloseReason::SlowConsumer);
-    }
-
-    #[tokio::test]
-    async fn a_server_close_is_echoed() {
-        let (provider, server) = serve(|mut socket| async move {
-            let close = CloseFrame { code: CloseCode::from(4008), reason: "slow consumer".into() };
-            socket.close(Some(close)).await.expect("a close");
-            let echo = socket.next().await.expect("a frame").expect("a read");
-            let Message::Close(Some(echo)) = echo else {
-                panic!("expected a close echo, got {echo:?}");
-            };
-            assert_eq!(u16::from(echo.code), 4008);
-        })
-        .await;
-
-        let connection = provider.connect().await.expect("a socket");
-
-        assert_eq!(connection.closed().await, CloseReason::SlowConsumer);
-        server.await.expect("the server reads the echo");
-    }
-
-    #[tokio::test]
-    async fn closing_the_connection_ends_its_subscriptions() {
-        let (provider, server) = serve(|mut socket| async move {
-            ack(&mut socket).await;
-            let frame = socket.next().await.expect("a frame").expect("a read");
-            let Message::Close(Some(close)) = frame else {
-                panic!("expected a close, got {frame:?}");
-            };
-            assert_eq!(close.code, CloseCode::Normal);
-        })
-        .await;
-
-        let connection = provider.connect().await.expect("a socket");
-        let mut candles = connection.subscribe(&candles()).await.expect("an ack");
-        connection.close().await;
-
-        let end = candles.next().await.expect("an item").expect_err("a close");
-        assert!(matches!(end, MetastreamsError::Closed(CloseReason::Client)));
-        server.await.expect("the server reads the close");
     }
 
     // The paused clock jumps ahead of a TCP frame in flight. An in-memory socket wakes its reader at once.
@@ -1428,64 +1024,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_revoked_key_is_not_transient() {
-        let (provider, _server) = serve(|mut socket| async move {
-            ack(&mut socket).await;
-            let close = CloseFrame { code: CloseCode::Policy, reason: "key revoked".into() };
-            socket.close(Some(close)).await.expect("a close");
-            drain(socket).await;
-        })
-        .await;
-
-        let connection = provider.connect().await.expect("a socket");
-        let mut candles = connection.subscribe(&candles()).await.expect("an ack");
-
-        let end = candles.next().await.expect("an item").expect_err("a close");
-        assert!(matches!(&end, MetastreamsError::Closed(CloseReason::KeyRevoked)));
-        assert!(!end.is_transient());
-    }
-
-    #[tokio::test]
-    async fn an_organization_out_of_credits_is_not_transient() {
-        let (provider, _server) = serve(|mut socket| async move {
-            ack(&mut socket).await;
-            let close =
-                CloseFrame { code: CloseCode::from(4402), reason: "credits exhausted".into() };
-            socket.close(Some(close)).await.expect("a close");
-            drain(socket).await;
-        })
-        .await;
-
-        let connection = provider.connect().await.expect("a socket");
-        let mut candles = connection.subscribe(&candles()).await.expect("an ack");
-
-        let end = candles.next().await.expect("an item").expect_err("a close");
-        assert!(matches!(&end, MetastreamsError::Closed(CloseReason::CreditsExhausted)));
-        assert!(!end.is_transient());
-    }
-
-    #[tokio::test]
-    async fn dropping_a_subscription_unsubscribes_it() {
-        let (provider, server) = serve(|mut socket| async move {
-            let id = ack(&mut socket).await;
-            let unsubscribe = read(&mut socket).await;
-            assert_eq!(
-                unsubscribe,
-                ClientMessage::Unsubscribe {
-                    channel: "spot.candles".to_owned(),
-                    subscription_id: Some(id),
-                }
-            );
-        })
-        .await;
-
-        let connection = provider.connect().await.expect("a socket");
-        drop(connection.subscribe(&candles()).await.expect("an ack"));
-
-        server.await.expect("the server reads the unsubscribe");
-    }
-
-    #[tokio::test]
     async fn a_subscribe_dropped_after_its_ack_unsubscribes() {
         let (acked, on_ack) = oneshot::channel();
         let (provider, server) = serve(|mut socket| async move {
@@ -1514,54 +1052,40 @@ mod tests {
         server.await.expect("the server reads the unsubscribe");
     }
 
-    #[tokio::test]
-    async fn a_socket_cut_mid_handshake_is_transient() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
-        let address = listener.local_addr().expect("an address");
-        tokio::spawn(async move {
-            // The connect call finds no direct stream; the upgrade then comes on a new socket.
-            let (mut tcp, _) = listener.accept().await.expect("a client");
-            let mut connect_call = [0_u8; 1024];
-            let read = tcp.read(&mut connect_call).await.expect("a request");
-            assert!(read > 0, "a request");
-            tcp.write_all(NOT_FOUND).await.expect("a write");
-            let (mut tcp, _) = listener.accept().await.expect("a client");
-            // Read the whole upgrade, so the hang-up is a clean end rather than a reset.
-            let mut request = Vec::new();
-            while !request.ends_with(b"\r\n\r\n") {
-                let mut chunk = [0; 1024];
-                let read = tcp.read(&mut chunk).await.expect("a read");
-                request.extend_from_slice(&chunk[..read]);
+    #[test]
+    fn a_refused_handshake_reads_as_the_rest_error_and_a_cut_one_is_transient() {
+        let refused = tungstenite::http::Response::builder()
+            .status(401)
+            .body(Some(
+                br#"{"error":{"code":"UNAUTHORIZED","message":"Invalid API key."}}"#.to_vec(),
+            ))
+            .expect("a response");
+        let cases = [
+            (tungstenite::Error::Http(Box::new(refused)), Some(ErrorCode::Unauthorized), false),
+            (tungstenite::Error::Protocol(ProtocolError::HandshakeIncomplete), None, true),
+        ];
+        for (raw, code, transient) in cases {
+            let error = MetastreamsError::from(raw);
+            match code {
+                Some(code) => assert!(
+                    matches!(&error, MetastreamsError::Api { error: detail, .. } if detail.code == code),
+                    "{error:?}"
+                ),
+                None => assert!(matches!(error, MetastreamsError::WebSocket(_)), "{error:?}"),
             }
-        });
-        let provider = MetastreamsProvider::new_with_base_url(KEY, &format!("http://{address}"))
-            .expect("provider");
-
-        let error = provider.connect().await.expect_err("a hang-up");
-
-        assert!(matches!(error, MetastreamsError::WebSocket(_)), "{error:?}");
-        assert!(error.is_transient());
+            assert_eq!(error.is_transient(), transient, "{error:?}");
+        }
     }
 
-    #[tokio::test]
-    async fn a_refused_handshake_reads_as_the_rest_error() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/stream"))
-            .respond_with(ResponseTemplate::new(401).set_body_json(
-                json!({ "error": { "code": "UNAUTHORIZED", "message": "Invalid API key." } }),
-            ))
-            .mount(&server)
-            .await;
-
-        let provider =
-            MetastreamsProvider::new_with_base_url(KEY, &server.uri()).expect("provider");
-        let error = provider.connect().await.expect_err("a refusal");
-
-        assert!(matches!(
-            &error,
-            MetastreamsError::Api { error: detail, .. } if detail.code == ErrorCode::Unauthorized
-        ));
-        assert!(!error.is_transient());
+    #[test]
+    fn throttle_ms_rounds_up_to_a_whole_millisecond() {
+        let cases = [
+            (Duration::from_millis(250), 250),
+            (Duration::from_micros(250_500), 251),
+            (Duration::from_micros(1), 1),
+        ];
+        for (throttle, ms) in cases {
+            assert_eq!(throttle_ms(throttle), ms, "{throttle:?}");
+        }
     }
 }

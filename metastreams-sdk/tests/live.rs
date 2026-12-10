@@ -15,18 +15,24 @@ use metastreams_sdk::types::candle::{CandleSeriesQuery, Timeframe};
 use metastreams_sdk::types::chain::SpotChain;
 use metastreams_sdk::types::discovery::{SpotPulseColumnConfig, SpotPulseSubscriptionConfig};
 use metastreams_sdk::types::error::ErrorCode;
+use metastreams_sdk::types::fast_swap::FastSwapsFilter;
 use metastreams_sdk::types::filter::{CandleFilter, TokenFilter, TradeFilter, TransferFilter};
 use metastreams_sdk::types::native_price::NativePricesQuery;
+use metastreams_sdk::types::order::OrdersQuery;
+use metastreams_sdk::types::portfolio::PortfolioQuery;
 use metastreams_sdk::types::position::PositionsQuery;
+use metastreams_sdk::types::search::AssetSearchQuery;
 use metastreams_sdk::types::session::CreateSessionTokenRequest;
 use metastreams_sdk::types::stream::{
-    NativePricesFilter, SpotHoldersFilter, SpotPositionsFilter, Subscription, WalletBalancesFilter,
+    NativePricesFilter, SpotHoldersFilter, SpotOrdersFilter, SpotPositionsFilter, Subscription,
+    WalletBalancesFilter,
 };
 use metastreams_sdk::types::thesis::TokenThesesQuery;
 use metastreams_sdk::types::token::TokensQuery;
 use metastreams_sdk::types::token::holders::HolderSeriesQuery;
 use metastreams_sdk::types::trade::{IdentityFeed, TradesQuery};
 use metastreams_sdk::types::trending::SpotTrendingFilter;
+use metastreams_sdk::types::x::XPostsFilter;
 use metastreams_sdk::{
     CandleOptions, Event, MetastreamsError, MetastreamsProvider, StreamConnection,
     SubscriptionStream, TrendingWindow,
@@ -129,6 +135,8 @@ async fn every_token_read_answers() {
         from: None,
         to: None,
         count_back: None,
+        pool: None,
+        cursor: None,
     };
     let series = provider.ohlcv(&query).await.expect("ohlcv");
     assert!(series.iter().any(|series| !series.candles.is_empty()), "no candles");
@@ -148,9 +156,14 @@ async fn every_token_read_answers() {
         limit: Some(5),
         flags: None,
         period: None,
+        cursor: None,
     };
     let holders = provider.holders(&query).await.expect("holders");
     assert!(holders.iter().any(|series| !series.holders.is_empty()), "no holders");
+
+    let query = AssetSearchQuery::new(token.to_string());
+    let hits = provider.asset_search(&query).await.expect("search");
+    assert!(!hits.is_empty(), "no hit for a pasted token address");
 
     // Theses are enabled per organization; for a key without the feature, the route is not found.
     let query = TokenThesesQuery { limit: Some(5), ..TokenThesesQuery::default() };
@@ -177,6 +190,14 @@ async fn every_wallet_and_board_read_answers() {
 
     let query = WalletBalancesQuery { wallets: vec![wallet.clone()], chains: None };
     provider.wallet_balances(&query).await.expect("balances");
+
+    let query = PortfolioQuery {
+        wallets: vec![wallet.clone()],
+        chains: None,
+        include: None,
+        hide_low_liquidity: false,
+    };
+    provider.wallet_portfolio(&query).await.expect("portfolio");
 
     let query = PositionsQuery::wallets(vec![wallet]);
     provider.positions(&query).await.expect("positions");
@@ -212,6 +233,17 @@ async fn every_wallet_and_board_read_answers() {
     };
     let minted = provider.session_token_create(&request).await.expect("a session token");
     assert!(!minted.token.is_empty());
+
+    // Orders and the signer need a trading key; for any other key, every order path is not found.
+    match provider.orders(&OrdersQuery { limit: Some(5), ..OrdersQuery::default() }).await {
+        Ok(_) => {
+            provider.signer_settings().await.expect("signer settings");
+        }
+        Err(MetastreamsError::Api { error, .. }) if error.code == ErrorCode::NotFound => {
+            eprintln!("this key cannot trade; the order and signer reads are skipped");
+        }
+        Err(error) => panic!("orders: {error}"),
+    }
 }
 
 #[tokio::test]
@@ -239,8 +271,12 @@ async fn every_busy_channel_sends_a_readable_update() {
     let opened = stream.subscribe_candles(&candles, CandleOptions::default()).await;
     first_update(opened.expect("spot.candles")).await;
 
-    let holders = SpotHoldersFilter { chain: SpotChain::Solana, token, flags: vec![] };
+    let holders =
+        SpotHoldersFilter { chain: SpotChain::Solana, token, flags: vec![], period: None };
     first_update(stream.subscribe(&holders).await.expect("spot.holders")).await;
+
+    let swaps = FastSwapsFilter { chains: solana.clone(), ..FastSwapsFilter::default() };
+    first_update(stream.subscribe(&swaps).await.expect("spot.swaps")).await;
 
     let prices = NativePricesFilter::default();
     first_update(stream.subscribe(&prices).await.expect("chain.nativePrices")).await;
@@ -266,7 +302,7 @@ async fn every_busy_channel_sends_a_readable_update() {
 
 #[tokio::test]
 #[ignore = "needs METASTREAMS_API_KEY"]
-async fn every_wallet_channel_subscribes_and_reads_cleanly() {
+async fn every_quiet_channel_subscribes_and_reads_cleanly() {
     let provider = provider();
     let Sample { wallet, .. } = sample(&provider).await;
     let stream = connect(&provider).await;
@@ -278,6 +314,19 @@ async fn every_wallet_channel_subscribes_and_reads_cleanly() {
 
     let positions = SpotPositionsFilter { chain: SpotChain::Solana, wallets: vec![wallet] };
     let opened = stream.subscribe(&positions).await.expect("spot.positions");
+    no_unreadable_frame(opened, quiet).await;
+
+    // `spot.orders` needs a trading key, like every order path.
+    match stream.subscribe(&SpotOrdersFilter::default()).await {
+        Ok(opened) => no_unreadable_frame(opened, quiet).await,
+        Err(MetastreamsError::Api { error, .. }) if error.code == ErrorCode::NotFound => {
+            eprintln!("this key cannot trade; spot.orders is skipped");
+        }
+        Err(error) => panic!("spot.orders: {error}"),
+    }
+
+    // `x.posts` sends a post only when a tracked account posts, so it may stay quiet.
+    let opened = stream.subscribe(&XPostsFilter::default()).await.expect("x.posts");
     no_unreadable_frame(opened, quiet).await;
 
     stream.close().await;

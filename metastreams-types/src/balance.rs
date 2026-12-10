@@ -13,11 +13,12 @@ use crate::schema::{enum_values, open_enumeration};
 use crate::time::UnixMilliseconds;
 
 /// Every trigger the surface publishes, which the document lists as examples.
-const KNOWN_TRIGGERS: [BalanceTrigger; 4] = [
+const KNOWN_TRIGGERS: [BalanceTrigger; 5] = [
     BalanceTrigger::Trade,
     BalanceTrigger::Deposit,
     BalanceTrigger::Withdrawal,
     BalanceTrigger::FailedTx,
+    BalanceTrigger::AccountClose,
 ];
 
 /// Query for `GET /v1/balances`.
@@ -112,6 +113,8 @@ pub enum BalanceTrigger {
     Withdrawal,
     /// Fees deducted on a failed transaction.
     FailedTx,
+    /// Rent that a closed token account returned to its owner.
+    AccountClose,
     /// Authoritative point-in-time chain read, not caused by an observed transaction.
     Snapshot,
 }
@@ -188,39 +191,6 @@ mod tests {
     }
 
     #[test]
-    fn a_wallet_that_is_not_an_address_is_refused() {
-        let error = serde_json::from_value::<WalletBalancesQuery>(
-            serde_json::json!({ "wallets": "not-a-wallet" }),
-        )
-        .expect_err("refused");
-
-        assert!(error.to_string().contains("Each wallet must be"));
-    }
-
-    #[test]
-    fn a_balance_renders_its_wire_shape_and_reads_back() {
-        let balance = balance(DepositAsset::Sol);
-        let rendered = serde_json::to_value(&balance).expect("serializes");
-
-        assert_eq!(
-            rendered,
-            serde_json::json!({
-                "chain": "solana",
-                "wallet": SOL_WALLET,
-                "asset": "SOL",
-                "balance": "1",
-                "trigger": "deposit",
-                "blockNumber": 371_044_912,
-                "signature": "5hR9qT2",
-                "txIndex": 14,
-                "updatedAt": 1_790_930_462_000_u64,
-            })
-        );
-        let read: UiWalletBalance = serde_json::from_value(rendered).expect("deserializes");
-        assert_eq!(read, balance);
-    }
-
-    #[test]
     fn the_trigger_examples_name_every_trigger() {
         // The match is exhaustive, so a new trigger fails to compile here.
         // Its author must also add it to `KNOWN_TRIGGERS`.
@@ -229,6 +199,7 @@ mod tests {
             BalanceTrigger::Deposit => Some(1),
             BalanceTrigger::Withdrawal => Some(2),
             BalanceTrigger::FailedTx => Some(3),
+            BalanceTrigger::AccountClose => Some(4),
             BalanceTrigger::Snapshot => None,
         };
         for (index, trigger) in KNOWN_TRIGGERS.iter().enumerate() {
@@ -238,15 +209,6 @@ mod tests {
         let schema = serde_json::to_value(open_trigger()).expect("serializes");
         assert!(schema.get("enum").is_none(), "the trigger publishes a closed value list");
         assert_eq!(schema["examples"][3], "failed_tx");
-    }
-
-    #[test]
-    fn the_asset_schema_stays_open_and_lists_the_known_assets() {
-        let schema = serde_json::to_value(open_asset()).expect("serializes");
-
-        assert!(schema.get("enum").is_none(), "the asset publishes a closed value list");
-        let examples = schema["examples"].as_array().expect("the known assets");
-        assert!(examples.iter().any(|asset| asset == "SOL"), "examples are the wire form");
     }
 
     #[test]

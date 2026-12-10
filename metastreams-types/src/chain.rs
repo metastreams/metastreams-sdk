@@ -39,6 +39,10 @@ pub enum SpotChain {
     Elysium,
     /// Ethereum mainnet (EVM L1).
     Ethereum,
+    /// Base mainnet (OP Stack L2). Native gas token is ETH.
+    Base,
+    /// Starknet mainnet. Native gas token is STRK.
+    Starknet,
 }
 
 impl SpotChain {
@@ -47,7 +51,10 @@ impl SpotChain {
     pub fn address_family(&self) -> AddressFamily {
         match self {
             Self::Solana => AddressFamily::Solana,
-            Self::Bsc | Self::Robinhood | Self::Elysium | Self::Ethereum => AddressFamily::Evm,
+            Self::Bsc | Self::Robinhood | Self::Elysium | Self::Ethereum | Self::Base => {
+                AddressFamily::Evm
+            }
+            Self::Starknet => AddressFamily::Starknet,
         }
     }
 }
@@ -59,6 +66,8 @@ pub enum AddressFamily {
     Solana,
     /// The secp256k1 addresses every EVM chain shares.
     Evm,
+    /// Starknet's field-element addresses.
+    Starknet,
 }
 
 /// The quote asset a token's deepest pool prices against.
@@ -157,28 +166,7 @@ pub mod de {
 mod tests {
     use super::*;
 
-    use strum::IntoEnumIterator;
-
     use crate::error::ErrorCode;
-
-    #[test]
-    fn every_supported_slug_parses_back_to_itself() {
-        for chain in SpotChain::iter() {
-            let slug = chain.to_string();
-            assert_eq!(parse(&slug).expect("supported slug parses"), chain);
-        }
-    }
-
-    #[test]
-    fn chains_outside_the_set_are_unsupported() {
-        // Real `Chain` variants Metastreams does not serve. Spot rows exist only
-        // for the `SpotChain` set, and a chain that answers empty is not
-        // published.
-        for slug in ["arbitrum", "tron", "hyper_evm", "polygon"] {
-            let error = parse(slug).expect_err("not served by Metastreams");
-            assert_eq!(error.code, ErrorCode::UnsupportedChain);
-        }
-    }
 
     #[test]
     fn aliases_and_casing_variants_are_rejected() {

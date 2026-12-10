@@ -5,6 +5,9 @@ use std::time::Duration;
 /// The production API origin.
 pub const BASE_URL: &str = "https://api.metastreams.io";
 
+/// The header that names an order on `POST /v1/orders`.
+pub(crate) const IDEMPOTENCY_KEY_HEADER: &str = "X-Idempotency-Key";
+
 /// Deadline for one REST request: connect, transfer and body read.
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -25,6 +28,9 @@ pub(crate) const CLOSE_GRACE: Duration = Duration::from_secs(5);
 
 /// Subscribes and unsubscribes one stream socket may hold unsent.
 pub(crate) const COMMAND_BUFFER: usize = 256;
+
+/// Sign requests and refusals one signer socket may hold unread before the SDK closes it.
+pub(crate) const SIGNER_BUFFER: usize = 256;
 
 /// Updates and exits one subscription may hold unread before the SDK closes it.
 pub(crate) const SUBSCRIPTION_BUFFER: usize = 1024;

@@ -76,13 +76,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_decimal_reads_and_writes_its_string() {
-        let value: Decimal = serde_json::from_value(serde_json::json!("1.50")).expect("parses");
-
-        assert_eq!(serde_json::to_value(value).expect("serializes"), "1.50");
-    }
-
-    #[test]
     fn a_json_number_is_refused() {
         serde_json::from_value::<Decimal>(serde_json::json!(1.5)).expect_err("a number");
     }

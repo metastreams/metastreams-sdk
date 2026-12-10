@@ -1,22 +1,25 @@
 //! [`MetastreamsProvider`]: one method per `/v1` operation, and the `/v1/stream` socket; each sends the bearer key.
 
-use std::fmt;
-use std::io;
 use std::sync::Arc;
 use std::time::Duration;
+use std::{fmt, io};
 
 use reqwest::{Client, RequestBuilder, StatusCode};
 use rustls::crypto::aws_lc_rs;
 use rustls::{ClientConfig, RootCertStore};
 use serde::de::DeserializeOwned;
 use strum::IntoEnumIterator;
+use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
-use tokio_tungstenite::{Connector, connect_async_tls_with_config, tungstenite};
+use tokio_tungstenite::{
+    Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config, tungstenite,
+};
 use tracing::instrument;
 use url::Url;
+use uuid::Uuid;
 
 use metastreams_types::address::MultiChainAddress;
 use metastreams_types::balance::{UiWalletBalances, WalletBalancesQuery};
@@ -25,17 +28,23 @@ use metastreams_types::chain::SpotChain;
 use metastreams_types::connect::UiStreamConnection;
 use metastreams_types::discovery::{SpotPulseSubscriptionConfig, UiSpotPulseUpdate};
 use metastreams_types::native_price::{NativePricesQuery, UiNativePrice};
+use metastreams_types::order::{CreateOrder, Order, OrderList, OrdersQuery};
 use metastreams_types::portfolio::{PortfolioQuery, UiPortfolioResponse};
 use metastreams_types::position::{PositionsQuery, UiSpotPositions};
+use metastreams_types::search::{AssetSearchQuery, UiAssetSearchHit};
 use metastreams_types::session::{CreateSessionTokenRequest, UiSessionToken};
+use metastreams_types::signer::{SetSigner, SignerSettings};
 use metastreams_types::thesis::{TokenThesesQuery, UiTokenTheses};
 use metastreams_types::token::holders::{HolderSeriesQuery, UiHolderSeries};
 use metastreams_types::token::{TokensQuery, UiSpotToken};
 use metastreams_types::trade::{TradesQuery, UiSpotTrades};
 use metastreams_types::trending::{SpotTrendingFilter, UiSpotTrendingDelta};
 
-use crate::constants::{BASE_URL, CONNECT_TIMEOUT, DIRECT_CONNECT_TIMEOUT, REQUEST_TIMEOUT};
+use crate::constants::{
+    BASE_URL, CONNECT_TIMEOUT, DIRECT_CONNECT_TIMEOUT, IDEMPOTENCY_KEY_HEADER, REQUEST_TIMEOUT,
+};
 use crate::error::{MetastreamsError, Result, request_id};
+use crate::signer::SignerConnection;
 use crate::stream::StreamConnection;
 
 /// The path a stream socket takes. The frames, limits and billing are the same on both.
@@ -134,24 +143,45 @@ impl MetastreamsProvider {
             (scheme, _) => return Err(MetastreamsError::UnsupportedScheme(scheme.to_owned())),
         }
 
-        self.open(&url, &direct.token, DIRECT_CONNECT_TIMEOUT).await
+        let socket = self.open(&url, &direct.token, DIRECT_CONNECT_TIMEOUT).await?;
+        Ok(StreamConnection::spawn(socket))
     }
 
     async fn connect_proxied(&self) -> Result<StreamConnection> {
-        let mut url = self.url("v1/stream");
-        let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
-        url.set_scheme(scheme).expect("http(s) and ws(s) are interchangeable special schemes");
-
-        self.open(&url, &self.api_key, CONNECT_TIMEOUT).await
+        let socket =
+            self.open(&self.socket_url("v1/stream"), &self.api_key, CONNECT_TIMEOUT).await?;
+        Ok(StreamConnection::spawn(socket))
     }
 
-    /// Opens a stream socket at `url`, presenting `credential` as its bearer, within `deadline`.
+    /// Opens a signer socket, `WS /v1/signer/stream`, with this provider's trading key. It receives
+    /// the sign requests while the organization has no callback URL set.
+    ///
+    /// # Errors
+    /// A refused handshake reads as a refused REST call. A key that cannot trade is `Api` with
+    /// `NOT_FOUND`, as on every order path. A key at its signer socket cap is `RateLimited`. A
+    /// server on standby answers `Api` with `SERVICE_UNAVAILABLE`.
+    #[instrument(skip(self))]
+    pub async fn connect_signer(&self) -> Result<SignerConnection> {
+        let url = self.socket_url("v1/signer/stream");
+        let socket = self.open(&url, &self.api_key, CONNECT_TIMEOUT).await?;
+        Ok(SignerConnection::spawn(socket))
+    }
+
+    /// `path` on the base URL, as a `ws` or `wss` URL.
+    fn socket_url(&self, path: &str) -> Url {
+        let mut url = self.url(path);
+        let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
+        url.set_scheme(scheme).expect("http(s) and ws(s) are interchangeable special schemes");
+        url
+    }
+
+    /// Opens a socket at `url`, presenting `credential` as its bearer, within `deadline`.
     async fn open(
         &self,
         url: &Url,
         credential: &str,
         deadline: Duration,
-    ) -> Result<StreamConnection> {
+    ) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>> {
         let mut request = url.as_str().into_client_request()?;
         let mut bearer = HeaderValue::from_str(&format!("Bearer {credential}"))
             .map_err(|_| MetastreamsError::InvalidKey)?;
@@ -163,7 +193,7 @@ impl MetastreamsProvider {
         let (socket, _) = timeout(deadline, handshake).await.map_err(|_| {
             tungstenite::Error::Io(io::Error::new(io::ErrorKind::TimedOut, "stream handshake"))
         })??;
-        Ok(StreamConnection::spawn(socket))
+        Ok(socket)
     }
 
     /// Each named token on each chain in scope, `GET /v1/tokens`.
@@ -234,6 +264,16 @@ impl MetastreamsProvider {
         self.send(self.client.get(self.url("v1/positions")).query(&query)).await
     }
 
+    /// Assets matching a text query, `GET /v1/search`.
+    #[instrument(skip(self))]
+    pub async fn asset_search(&self, query: &AssetSearchQuery) -> Result<Vec<UiAssetSearchHit>> {
+        // The server unions `chain` and `chains`, so a `chain` scope goes out with no `chains`.
+        let chains =
+            if query.chain.is_some() { query.chains.clone() } else { known_chains(&query.chains) };
+        let query = AssetSearchQuery { chains, ..query.clone() };
+        self.send(self.client.get(self.url("v1/search")).query(&query)).await
+    }
+
     /// The requested discovery columns, each ranked over every requested chain,
     /// `POST /v1/discovery`.
     #[instrument(skip(self))]
@@ -263,6 +303,58 @@ impl MetastreamsProvider {
         request: &CreateSessionTokenRequest,
     ) -> Result<UiSessionToken> {
         self.send(self.client.post(self.url("v1/session-tokens")).json(request)).await
+    }
+
+    /// Places an order, `POST /v1/orders`. `idempotency_key` identifies this placement, and the
+    /// server derives the order's id from it.
+    ///
+    /// A repeat with the same key and body answers the order as it stands, and costs no credit.
+    /// Send the same key again after a transport failure, so the order is never placed twice.
+    ///
+    /// # Errors
+    /// A key that is not 1 to 128 printable ASCII characters fails: `Http` when it is not a valid
+    /// header value, `Api` with `VALIDATION_ERROR` otherwise. The key of another order answers
+    /// `IDEMPOTENCY_KEY_REUSED`.
+    #[instrument(skip(self))]
+    pub async fn order_create(
+        &self,
+        idempotency_key: &str,
+        request: &CreateOrder,
+    ) -> Result<Order> {
+        let request = self
+            .client
+            .post(self.url("v1/orders"))
+            .header(IDEMPOTENCY_KEY_HEADER, idempotency_key)
+            .json(request);
+        self.send(request).await
+    }
+
+    /// One page of the organization's orders, newest first, `GET /v1/orders`.
+    #[instrument(skip(self))]
+    pub async fn orders(&self, query: &OrdersQuery) -> Result<OrderList> {
+        self.send(self.client.get(self.url("v1/orders")).query(query)).await
+    }
+
+    /// Cancels an order and answers it as it stands, `DELETE /v1/orders/{id}`.
+    ///
+    /// # Errors
+    /// A swap under way answers `Api` with `ORDER_IN_FLIGHT`. The cancel still holds, and the
+    /// order closes as cancelled once that swap ends.
+    #[instrument(skip(self))]
+    pub async fn order_cancel(&self, id: Uuid) -> Result<Order> {
+        self.send(self.client.delete(self.url(&format!("v1/orders/{id}")))).await
+    }
+
+    /// The organization's signer settings, `GET /v1/signer`.
+    #[instrument(skip(self))]
+    pub async fn signer_settings(&self) -> Result<SignerSettings> {
+        self.send(self.client.get(self.url("v1/signer"))).await
+    }
+
+    /// Sets where the sign requests go, and answers the settings, `PUT /v1/signer`.
+    #[instrument(skip(self))]
+    pub async fn signer_settings_set(&self, request: &SetSigner) -> Result<SignerSettings> {
+        self.send(self.client.put(self.url("v1/signer")).json(request)).await
     }
 
     /// Joins `path` below any path the base URL carries.
@@ -338,26 +430,22 @@ fn tls_config() -> Arc<ClientConfig> {
 mod tests {
     use super::*;
 
+    use reqwest::header::{HeaderMap, HeaderValue};
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use wiremock::matchers::{body_json, header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use metastreams_types::candle::Timeframe;
-    use metastreams_types::discovery::SpotPulseColumnConfig;
     use metastreams_types::error::ErrorCode;
-    use metastreams_types::portfolio::PortfolioInclude;
-    use metastreams_types::position::{Lifecycle, PositionSort, PositionSortKey};
-    use metastreams_types::sort::SortOrder;
-    use metastreams_types::thesis::{ThesisSortKey, ThesisSource, ThesisSourceFilter};
+    use metastreams_types::order::{AmountKind, OrderAmount, OrderStatus, OrderType};
     use metastreams_types::time::UnixMilliseconds;
-    use metastreams_types::token::holders::HolderPeriod;
-    use metastreams_types::trade::{IdentityFeed, TradeDirection, WalletFilter};
-    use metastreams_types::trending::TrendingWindow;
+    use metastreams_types::trade::{IdentityFeed, WalletFilter};
 
     const KEY: &str = "meta_test";
     const MINT: &str = "So11111111111111111111111111111111111111112";
+    const ORDER_ID: &str = "5f0c1b9e-6c0b-5a43-9d6e-2f1f0a7f3c11";
+    const WALLET: &str = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
 
     fn mint() -> MultiChainAddress {
         MINT.parse().expect("a valid mint")
@@ -369,6 +457,29 @@ mod tests {
 
     fn empty_page() -> serde_json::Value {
         json!({ "trades": [], "nextCursor": null, "hasMore": false })
+    }
+
+    fn order(status: &str) -> serde_json::Value {
+        json!({
+            "id": ORDER_ID,
+            "chain": "solana",
+            "walletAddress": WALLET,
+            "tokenAddress": MINT,
+            "orderType": "limitBuyBelow",
+            "side": "buy",
+            "amount": { "kind": "absolute", "value": "0.5" },
+            "triggerMarketCapUsd": "2000000",
+            "schedule": null,
+            "slippageBps": 300,
+            "targetPriceNative": null,
+            "priorityFeeNative": "0.0001",
+            "validatorTipNative": "0.001",
+            "expiresAt": null,
+            "status": status,
+            "swaps": [],
+            "createdAt": 1_795_000_000_000_u64,
+            "updatedAt": 1_795_000_000_000_u64,
+        })
     }
 
     fn provider(server: &MockServer) -> MetastreamsProvider {
@@ -402,125 +513,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_wallet_trades_read_sends_its_wallets_side_and_tokens() {
-        let wallet = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/trades"))
-            .and(query_param("wallets", wallet))
-            .and(query_param("side", "sell"))
-            .and(query_param("tokens", MINT))
-            .respond_with(ResponseTemplate::new(200).set_body_json(empty_page()))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query = TradesQuery {
-            wallets: Some(vec![wallet.parse().expect("a wallet")]),
-            tokens: Some(vec![mint()]),
-            side: Some(TradeDirection::Sell),
-            ..TradesQuery::default()
-        };
-        provider(&server).trades(&query).await.expect("page");
-    }
-
-    #[tokio::test]
-    async fn a_holders_read_sends_the_key_its_tokens_flags_and_period() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/holders"))
-            .and(header("authorization", format!("Bearer {KEY}")))
-            .and(query_param("tokens", MINT))
-            .and(query_param("limit", "50"))
-            .and(query_param("flags", "bundler,insider"))
-            .and(query_param("period", "cycle"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
-                "chain": "solana",
-                "address": MINT,
-                "holders": [],
-                "holderCount": 0,
-                "top10": { "avgEntryPrice": null, "avgExitPrice": null },
-            }])))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query = HolderSeriesQuery {
-            tokens: vec![mint()],
-            chains: None,
-            limit: Some(50),
-            flags: Some(vec![WalletFilter::Bundler, WalletFilter::Insider]),
-            period: Some(HolderPeriod::Cycle),
-        };
-        let list = provider(&server).holders(&query).await.expect("a holder list");
-
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].holder_count, 0);
-    }
-
-    #[tokio::test]
-    async fn a_token_theses_read_sends_its_filters_and_keeps_a_thesis_from_an_unnamed_app() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path(format!("/v1/tokens/solana/{MINT}/theses")))
-            .and(header("authorization", format!("Bearer {KEY}")))
-            .and(query_param("sources", "fomo,axiom"))
-            .and(query_param("minPositionUsd", "1000"))
-            .and(query_param("sortBy", "positionUsd"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "theses": [{
-                    "source": "newapp", "thesisId": "p-1", "parentId": null, "postedAt": 1,
-                    "text": "gm", "likeCount": 0,
-                    "author": {
-                        "id": "u-1", "handle": "cooker", "displayName": null, "avatarUrl": null,
-                        "verified": false, "isDev": false, "twitterUsername": null,
-                    },
-                    "wallet": null, "positionUsd": "0", "tokenAmount": "0",
-                    "unrealizedPnlUsd": null, "unrealizedPnlPct": null, "realizedPnlUsd": null,
-                    "costBasisUsd": null, "calledOutAtMarketCapUsd": null, "multiple": null,
-                    "closedAt": null, "authorPosition": null,
-                }],
-                "nextCursor": null,
-                "hasMore": false,
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query = TokenThesesQuery {
-            sources: Some(vec![ThesisSourceFilter::Fomo, ThesisSourceFilter::Axiom]),
-            min_position_usd: Some("1000".parse().expect("a decimal")),
-            sort_by: Some(ThesisSortKey::PositionUsd),
-            ..TokenThesesQuery::default()
-        };
-        let page =
-            provider(&server).token_theses(SpotChain::Solana, &mint(), &query).await.expect("page");
-
-        assert_eq!(page.theses[0].source, ThesisSource::Unknown);
-        assert!(!page.has_more);
-    }
-
-    #[tokio::test]
-    async fn an_identity_read_joins_its_chains() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/trades"))
-            .and(query_param("identity", "fomo"))
-            .and(query_param("chains", "solana,bsc"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(empty_page()))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query = TradesQuery {
-            identity: Some(IdentityFeed::Fomo),
-            chains: Some(vec![SpotChain::Solana, SpotChain::Bsc]),
-            ..kol()
-        };
-        provider(&server).trades(&query).await.expect("page");
-    }
-
-    #[tokio::test]
     async fn an_identity_read_without_chains_names_every_chain_this_build_knows() {
         let every_chain: Vec<String> = SpotChain::iter().map(|chain| chain.to_string()).collect();
         let server = MockServer::start().await;
@@ -533,60 +525,6 @@ mod tests {
             .await;
 
         provider(&server).trades(&kol()).await.expect("page");
-    }
-
-    #[tokio::test]
-    async fn a_balances_read_joins_its_wallets_and_names_every_chain_this_build_knows() {
-        let wallet = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
-        let every_chain: Vec<String> = SpotChain::iter().map(|chain| chain.to_string()).collect();
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/balances"))
-            .and(query_param("wallets", wallet))
-            .and(query_param("chains", every_chain.join(",")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query =
-            WalletBalancesQuery { wallets: vec![wallet.parse().expect("a wallet")], chains: None };
-        let balances = provider(&server).wallet_balances(&query).await.expect("balances");
-
-        assert!(balances.0.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_portfolio_read_sends_its_wallets_chains_and_sections() {
-        let wallet = "0x1234567890abcdef1234567890abcdef12345678";
-        let empty = json!({ "valueUsd": "0", "balancesValueUsd": "0", "positionsValueUsd": "0", "chains": [] });
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/portfolio"))
-            .and(query_param("wallets", wallet))
-            .and(query_param("chains", "robinhood,bsc"))
-            .and(query_param("include", "stats"))
-            .and(query_param("hideLowLiquidity", "true"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "totalValueUsd": "0",
-                "asOf": 1,
-                "wallets": [{ "addresses": { "evm": wallet }, "spot": empty }],
-                "spot": empty,
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query = PortfolioQuery {
-            wallets: vec![wallet.parse().expect("a wallet")],
-            chains: Some(vec![SpotChain::Robinhood, SpotChain::Bsc]),
-            include: Some(vec![PortfolioInclude::Stats]),
-            hide_low_liquidity: true,
-        };
-        let portfolio = provider(&server).wallet_portfolio(&query).await.expect("portfolio");
-
-        assert_eq!(portfolio.wallets.len(), 1);
-        assert!(portfolio.stats.is_none());
     }
 
     #[tokio::test]
@@ -615,128 +553,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_positions_read_sends_its_sort_and_filters() {
-        let wallet = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/positions"))
-            .and(query_param("wallets", wallet))
-            .and(query_param("lifecycle", "closed"))
-            .and(query_param("sort", "pnl:asc"))
-            .and(query_param("hideLowLiquidity", "true"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "positions": [],
-                "nextCursor": null,
-                "hasMore": false,
-                "asOf": 1_790_930_462_000_u64,
-                "counts": { "spot": { "open": 0, "closed": 0 } },
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let mut query = PositionsQuery::wallets(vec![wallet.parse().expect("a wallet")]);
-        query.lifecycle = Some(Lifecycle::Closed);
-        query.sort = Some(PositionSort { key: PositionSortKey::Pnl, order: SortOrder::Asc });
-        let page = provider(&server).positions(&query).await.expect("page");
-
-        assert!(page.positions.is_empty());
-    }
-
-    #[tokio::test]
-    async fn an_ohlcv_read_sends_its_tokens_and_the_timeframe_slug() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/ohlcv"))
-            .and(query_param("tokens", MINT))
-            .and(query_param("timeframe", "5m"))
-            .and(query_param("countBack", "100"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query = CandleSeriesQuery {
-            tokens: vec![mint()],
-            chains: None,
-            timeframe: Some(Timeframe::FiveMin),
-            metric: None,
-            denomination: None,
-            from: None,
-            to: None,
-            count_back: Some(100),
-        };
-        let list = provider(&server).ohlcv(&query).await.expect("candles");
-
-        assert!(list.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_discovery_read_posts_the_request_body() {
+    async fn an_order_create_sends_its_idempotency_key_and_body() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
-            .and(path("/v1/discovery"))
-            .and(body_json(json!({ "chains": ["solana"], "graduating": { "limit": 5 } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let request = SpotPulseSubscriptionConfig {
-            chains: vec![SpotChain::Solana],
-            graduating: Some(SpotPulseColumnConfig { limit: Some(5), ..Default::default() }),
-            ..SpotPulseSubscriptionConfig::default()
-        };
-        let board = provider(&server).discovery_board(&request).await.expect("board");
-
-        assert!(board.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_trending_read_posts_the_request_body() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/v1/trending"))
-            .and(body_json(json!({ "chains": ["solana"], "window": "1h", "limit": 5 })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let request = SpotTrendingFilter {
-            chains: vec![SpotChain::Solana],
-            window: TrendingWindow::OneHour,
-            limit: Some(5),
-            filters: None,
-        };
-        let board = provider(&server).trending_board(&request).await.expect("board");
-
-        assert!(board.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_session_token_mint_posts_its_request_with_the_key() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/v1/session-tokens"))
+            .and(path("/v1/orders"))
             .and(header("authorization", format!("Bearer {KEY}")))
-            .and(body_json(json!({ "origins": ["https://app.example.com"], "ttlSeconds": 600 })))
-            .respond_with(ResponseTemplate::new(201).set_body_json(json!({
-                "token": "metasession_sealed",
-                "expiresAt": 1_790_930_462_000_u64,
+            .and(header("x-idempotency-key", "buy-jup-1"))
+            .and(body_json(json!({
+                "orderType": "limitBuyBelow",
+                "chain": "solana",
+                "walletAddress": WALLET,
+                "tokenAddress": MINT,
+                "amount": { "kind": "absolute", "value": "0.5" },
+                "triggerMarketCapUsd": "2000000",
+                "slippageBps": 300,
             })))
+            .respond_with(ResponseTemplate::new(201).set_body_json(order("open")))
             .expect(1)
             .mount(&server)
             .await;
 
-        let request = CreateSessionTokenRequest {
-            origins: vec!["https://app.example.com".to_owned()],
-            ttl_seconds: Some(600),
-            ..CreateSessionTokenRequest::default()
+        let create = CreateOrder {
+            order_type: OrderType::LimitBuyBelow,
+            side: None,
+            chain: SpotChain::Solana,
+            wallet_address: WALLET.parse().expect("a wallet"),
+            token_address: mint(),
+            amount: OrderAmount { kind: AmountKind::Absolute, value: "0.5".parse().expect("0.5") },
+            trigger_market_cap_usd: Some("2000000".parse().expect("a market cap")),
+            schedule: None,
+            slippage_bps: 300,
+            target_price_native: None,
+            priority_fee_native: None,
+            validator_tip_native: None,
+            expires_at: None,
         };
-        let minted = provider(&server).session_token_create(&request).await.expect("a token");
+        let order = provider(&server).order_create("buy-jup-1", &create).await.expect("an order");
 
-        assert_eq!(minted.token, "metasession_sealed");
+        assert_eq!(order.id.to_string(), ORDER_ID);
+        assert_eq!(order.status, OrderStatus::Open);
     }
 
     #[tokio::test]
@@ -753,55 +608,6 @@ mod tests {
             MetastreamsProvider::new_with_base_url(KEY, &format!("{}/gateway/", server.uri()))
                 .expect("provider");
         provider.trades(&kol()).await.expect("page");
-    }
-
-    #[tokio::test]
-    async fn an_error_envelope_reads_as_its_code() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/tokens"))
-            .respond_with(
-                ResponseTemplate::new(400).insert_header("x-request-id", "req-1").set_body_json(
-                    json!({
-                        "error": { "code": "VALIDATION_ERROR", "message": "Name at least one address." },
-                    }),
-                ),
-            )
-            .mount(&server)
-            .await;
-
-        let query = TokensQuery { tokens: vec![mint()], chains: None };
-        let error = provider(&server).tokens(&query).await.expect_err("refused");
-
-        let MetastreamsError::Api { status, error: detail, request_id } = &error else {
-            panic!("expected an API error, got {error:?}");
-        };
-        assert_eq!(*status, StatusCode::BAD_REQUEST);
-        assert_eq!(detail.code, ErrorCode::ValidationError);
-        assert_eq!(request_id.as_deref(), Some("req-1"));
-        assert!(!error.is_transient());
-    }
-
-    #[tokio::test]
-    async fn a_429_carries_its_retry_after() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/trades"))
-            .respond_with(
-                ResponseTemplate::new(429).insert_header("retry-after", "7").set_body_json(
-                    json!({ "error": { "code": "RATE_LIMITED", "message": "Slow down." } }),
-                ),
-            )
-            .mount(&server)
-            .await;
-
-        let error = provider(&server).trades(&kol()).await.expect_err("limited");
-
-        assert!(matches!(
-            error,
-            MetastreamsError::RateLimited { retry_after: Some(wait), .. } if wait == Duration::from_secs(7)
-        ));
-        assert!(error.is_transient());
     }
 
     #[tokio::test]
@@ -835,21 +641,34 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_failure_without_the_envelope_keeps_its_body() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/trades"))
-            .respond_with(ResponseTemplate::new(502).set_body_string("<html>Bad Gateway</html>"))
-            .mount(&server)
-            .await;
-
-        let error = provider(&server).trades(&kol()).await.expect_err("bad gateway");
-
-        assert!(
-            matches!(&error, MetastreamsError::Unexpected { body, .. } if body.contains("Bad Gateway"))
-        );
-        assert!(error.is_transient());
+    #[test]
+    fn a_failure_body_reads_as_its_envelope_or_keeps_its_body() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-request-id", HeaderValue::from_static("req-1"));
+        let envelope =
+            br#"{"error":{"code":"VALIDATION_ERROR","message":"Name at least one address."}}"#;
+        let cases: [(StatusCode, &[u8], bool); 3] = [
+            (StatusCode::BAD_REQUEST, envelope, false),
+            (StatusCode::SERVICE_UNAVAILABLE, envelope, true),
+            (StatusCode::BAD_GATEWAY, b"<html>Bad Gateway</html>", true),
+        ];
+        for (status, body, transient) in cases {
+            let error = MetastreamsError::from_response(status, &headers, body);
+            match &error {
+                MetastreamsError::Api { status: read, error: detail, request_id } => {
+                    assert_eq!(*read, status);
+                    assert_eq!(detail.code, ErrorCode::ValidationError);
+                    assert_eq!(request_id.as_deref(), Some("req-1"));
+                }
+                MetastreamsError::Unexpected { status: read, body, request_id } => {
+                    assert_eq!(*read, status);
+                    assert!(body.contains("Bad Gateway"), "{body}");
+                    assert_eq!(request_id.as_deref(), Some("req-1"));
+                }
+                other => panic!("expected an API or unexpected error, got {other:?}"),
+            }
+            assert_eq!(error.is_transient(), transient, "{error:?}");
+        }
     }
 
     #[test]

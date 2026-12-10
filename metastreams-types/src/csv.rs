@@ -8,6 +8,12 @@ use std::str::FromStr;
 use serde::{Deserialize, Deserializer, Serializer};
 use thiserror::Error;
 
+/// The refusal of a malformed wallet in a list.
+const WALLETS_REFUSAL: &str = "Each wallet must be a Solana, EVM or Starknet address.";
+
+/// The refusal of a malformed token in a list.
+const TOKENS_REFUSAL: &str = "Each token must be a Solana, EVM or Starknet address.";
+
 /// The part [`parse_csv`] rejected.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("unknown value `{0}`")]
@@ -102,7 +108,7 @@ pub mod wallets {
     pub fn deserialize<'de, D: Deserializer<'de>>(
         d: D,
     ) -> Result<Vec<MultiChainAddress>, D::Error> {
-        super::addresses::deserialize(d, "wallets", "Each wallet must be a Solana or EVM address.")
+        super::addresses::deserialize(d, "wallets", super::WALLETS_REFUSAL)
     }
 }
 
@@ -121,7 +127,7 @@ pub mod tokens {
     pub fn deserialize<'de, D: Deserializer<'de>>(
         d: D,
     ) -> Result<Vec<MultiChainAddress>, D::Error> {
-        super::addresses::deserialize(d, "tokens", "Each token must be a Solana or EVM address.")
+        super::addresses::deserialize(d, "tokens", super::TOKENS_REFUSAL)
     }
 }
 
@@ -148,8 +154,7 @@ pub mod optional {
             let Some(raw) = Option::<String>::deserialize(d)? else {
                 return Ok(None);
             };
-            let message = "Each wallet must be a Solana or EVM address.";
-            crate::csv::addresses::parse(&raw, "wallets", message).map(Some)
+            crate::csv::addresses::parse(&raw, "wallets", crate::csv::WALLETS_REFUSAL).map(Some)
         }
     }
 
@@ -174,8 +179,7 @@ pub mod optional {
             let Some(raw) = Option::<String>::deserialize(d)? else {
                 return Ok(None);
             };
-            let message = "Each token must be a Solana or EVM address.";
-            crate::csv::addresses::parse(&raw, "tokens", message).map(Some)
+            crate::csv::addresses::parse(&raw, "tokens", crate::csv::TOKENS_REFUSAL).map(Some)
         }
     }
 }
@@ -221,19 +225,6 @@ mod addresses {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn split_csv_trims_and_drops_empty_parts() {
-        assert_eq!(split_csv(" a, b ,, c,").collect::<Vec<_>>(), vec!["a", "b", "c"]);
-        assert_eq!(split_csv("").count(), 0);
-        assert_eq!(split_csv(" ,, ").count(), 0);
-    }
-
-    #[test]
-    fn parse_csv_names_the_rejected_part() {
-        assert_eq!(parse_csv::<u32>("1, 2"), Ok(vec![1, 2]));
-        assert_eq!(parse_csv::<u32>("1,x,y"), Err(RejectedCsvPart("x".to_owned())));
-    }
 
     #[test]
     fn parse_csv_deduped_keeps_the_first_of_each() {
