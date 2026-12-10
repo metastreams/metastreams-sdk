@@ -3,7 +3,7 @@
 //! A token candle aggregates every pool the token trades in. A pool candle reads one pool.
 
 use serde::{Deserialize, Deserializer, Serialize};
-use strum::{Display, EnumIter, IntoStaticStr};
+use strum::{Display, EnumIter, EnumString, IntoStaticStr};
 use utoipa::openapi::schema::{Object, ObjectBuilder, SchemaType, Type};
 use utoipa::{IntoParams, ToSchema};
 
@@ -24,6 +24,11 @@ pub struct CandleSeriesQuery {
     #[serde(default, with = "crate::csv::chains", skip_serializing_if = "Option::is_none")]
     #[param(value_type = Option<String>, example = "solana,bsc")]
     pub chains: Option<Vec<SpotChain>>,
+    /// Pool address. When present, the read takes this pool's candles, and `tokens` names its
+    /// token alone. When absent, each token reads across all of its pools.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[param(value_type = Option<String>, example = "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2")]
+    pub pool: Option<MultiChainAddress>,
     /// Candle bucket size; defaults to `1m`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[param(schema_with = timeframe_schema)]
@@ -52,6 +57,10 @@ pub struct CandleSeriesQuery {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[param(value_type = Option<u32>, minimum = 1, maximum = 5000)]
     pub count_back: Option<u32>,
+    /// A series' `nextCursor`, to read its next, older page. The request names that series' token
+    /// in `tokens`, and its chain in `chains` when the token's address family spans several.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
 }
 
 impl CandleSeriesQuery {
@@ -150,8 +159,13 @@ pub struct UiCandleSeries {
     pub chain: SpotChain,
     /// Token address.
     pub address: String,
-    /// Buckets, oldest first.
+    /// Buckets on this page, oldest first.
     pub candles: Vec<UiCandle>,
+    /// The cursor of this series' next, older page when `hasMore` is `true`; `null` on its last
+    /// page.
+    pub next_cursor: Option<String>,
+    /// Whether this series has older candles in the window.
+    pub has_more: bool,
 }
 
 /// One `spot.candles` update: a bucket and the series it belongs to.
@@ -173,7 +187,18 @@ pub struct UiCandleUpdate {
 
 /// A candle bucket width: every tier the candle pipeline aggregates.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, Display, IntoStaticStr,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Default,
+    Serialize,
+    Deserialize,
+    Display,
+    EnumString,
+    IntoStaticStr,
 )]
 pub enum Timeframe {
     /// One second.

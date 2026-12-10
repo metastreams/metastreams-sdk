@@ -1,6 +1,7 @@
 //! The holders read: `UiSpotHolder`, the ranked list it sits in, and the read's query.
 
 use serde::{Deserialize, Serialize};
+use strum::{EnumIter, IntoStaticStr};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::address::MultiChainAddress;
@@ -42,6 +43,10 @@ pub struct HolderSeriesQuery {
     /// Span the trading figures cover; `lifetime` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub period: Option<HolderPeriod>,
+    /// A series' `nextCursor`, to read its next page. The request names that series' token in
+    /// `tokens`, and its chain in `chains` when the token's address family spans several.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
 }
 
 impl HolderSeriesQuery {
@@ -94,8 +99,21 @@ impl TokenHoldersQuery {
 }
 
 /// Which span of a wallet's trading on a token a holder row reports.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    EnumIter,
+    IntoStaticStr,
+    ToSchema,
+)]
 #[serde(rename_all = "camelCase")]
+#[strum(serialize_all = "camelCase")]
 pub enum HolderPeriod {
     /// The open round trip: everything since the wallet last held none of the token.
     Cycle,
@@ -106,8 +124,8 @@ pub enum HolderPeriod {
 
 /// One wallet's holding and trading figures on one token.
 ///
-/// Volumes, token totals, trade counts, entry and exit prices and realized PnL cover the read's
-/// `period`.
+/// Volumes, token totals, trade counts, entry and exit prices and realized PnL cover the
+/// `period` that the read or the `spot.holders` subscription names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiSpotHolder {
@@ -208,28 +226,18 @@ pub struct UiHolderSeries {
     pub chain: SpotChain,
     /// Token address.
     pub address: String,
-    /// Holders the read returned, largest balance first.
+    /// Holders on this page, largest balance first.
     pub holders: Vec<UiSpotHolder>,
     /// The token's own holder total, whatever the `limit` and any `flags` filter. It counts
     /// trading wallets only, so it can run below a full listing that includes pool vaults.
     pub holder_count: u64,
     /// Balance-weighted entry and exit prices across the first 10 holders; the filtered cohort
-    /// under `flags`.
-    pub top10: UiHolderCohortStats,
-}
-
-impl UiHolderSeries {
-    /// `list`, as the series of `address` on `chain`.
-    #[must_use]
-    pub fn of(chain: SpotChain, address: String, list: UiTokenHolderList) -> Self {
-        Self {
-            chain,
-            address,
-            holders: list.holders,
-            holder_count: list.holder_count,
-            top10: list.top10,
-        }
-    }
+    /// under `flags`. `null` on every page after the first.
+    pub top10: Option<UiHolderCohortStats>,
+    /// The cursor of this series' next page when `hasMore` is `true`; `null` on its last page.
+    pub next_cursor: Option<String>,
+    /// Whether this series has another page.
+    pub has_more: bool,
 }
 
 #[cfg(test)]

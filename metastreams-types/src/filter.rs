@@ -2,6 +2,7 @@
 //! <https://docs.metastreams.io/streams/filters> documents the matching rules.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use utoipa::ToSchema;
 
 use crate::address::MultiChainAddress;
 use crate::candle::Timeframe;
@@ -13,11 +14,8 @@ use crate::token::funding::FundingSourceKind;
 use crate::token::graduation::GraduationStage;
 use crate::trade::{TradeDirection, TraderSource, WalletFilter};
 
-/// The EVM zero address, in [`MultiChainAddress`]'s canonical text.
-const EVM_ZERO_ADDRESS: &str = "0x0000000000000000000000000000000000000000";
-
 /// An inclusive `{min, max}` bound. An absent end leaves that side open.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Range<T> {
     /// Lowest value kept.
@@ -44,7 +42,7 @@ impl<T: PartialOrd> Range<T> {
 }
 
 /// A social link a token can carry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Social {
     /// An X profile.
@@ -58,7 +56,7 @@ pub enum Social {
 }
 
 /// A predicate on one token's current state.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TokenFilter {
     /// Chains to keep; empty keeps every chain.
@@ -106,6 +104,7 @@ pub struct TokenFilter {
         serialize_with = "annotation_kinds",
         skip_serializing_if = "Vec::is_empty"
     )]
+    #[schema(value_type = Vec<String>, example = json!(["mayhem_mode", "cashback_coin"]))]
     pub annotations: Vec<TokenAnnotation>,
 
     /// Price in USD.
@@ -219,7 +218,8 @@ pub struct TokenFilter {
     /// Whether the token paid for a DEX Screener profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dex_paid: Option<bool>,
-    /// Percent of LP tokens burnt.
+    /// Percent of LP tokens burnt. Metastreams reads LP burn on Solana only, so an EVM token
+    /// fails this range.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lp_burnt_pct: Option<Range<Decimal>>,
     /// Transfer fee in basis points.
@@ -364,7 +364,7 @@ impl TokenFilter {
 }
 
 /// Activity filters per rolling window.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WindowStatsFilter {
     /// The last 5 minutes.
@@ -399,7 +399,7 @@ impl WindowStatsFilter {
 }
 
 /// Activity filters for one rolling window.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StatsFilter {
     /// Volume in USD.
@@ -458,7 +458,7 @@ impl StatsFilter {
 }
 
 /// Values that drop a token. Each list drops a token that matches any of its values.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TokenExclude {
     /// Chains to drop.
@@ -509,6 +509,7 @@ pub struct TokenExclude {
         serialize_with = "annotation_kinds",
         skip_serializing_if = "Vec::is_empty"
     )]
+    #[schema(value_type = Vec<String>, example = json!(["mayhem_mode", "cashback_coin"]))]
     pub annotations: Vec<TokenAnnotation>,
     /// Social links whose presence drops a token.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -545,7 +546,7 @@ impl TokenExclude {
 }
 
 /// A predicate on one trade. Different keys are ANDed; values in one list are ORed.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TradeFilter {
     /// Chains to keep; empty keeps every chain.
@@ -685,7 +686,7 @@ impl TradeFilter {
 }
 
 /// Values that drop a trade. Each list drops a trade that matches any of its values.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TradeExclude {
     /// Trader wallets to drop.
@@ -925,7 +926,7 @@ fn check_pools_and_token(
     errors: &mut Vec<FieldError>,
 ) {
     // A trade row names the zero address when its pool is unknown.
-    if pools.iter().flatten().any(|pool| pool.to_string() == EVM_ZERO_ADDRESS) {
+    if pools.iter().flatten().any(MultiChainAddress::is_zero) {
         errors.push(FieldError::new("pools", "The zero address names no pool."));
     }
     if let Some(token) = token {
@@ -939,7 +940,7 @@ fn verdict(errors: Vec<FieldError>) -> Result<(), ErrorDetail> {
 }
 
 fn tokens<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
-    addresses(d, "tokens").map(Some)
+    optional_addresses(d, "tokens")
 }
 
 fn dev_addresses<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<MultiChainAddress>, D::Error> {
@@ -953,23 +954,23 @@ fn funding_addresses<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<MultiChainAd
 fn trade_tokens<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
-    addresses(d, "tokens").map(Some)
+    optional_addresses(d, "tokens")
 }
 
 fn wallets<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
-    addresses(d, "wallets").map(Some)
+    optional_addresses(d, "wallets")
 }
 
 fn senders<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
-    addresses(d, "senders").map(Some)
+    optional_addresses(d, "senders")
 }
 
 fn recipients<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
-    addresses(d, "recipients").map(Some)
+    optional_addresses(d, "recipients")
 }
 
 fn pools<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
-    addresses(d, "pools").map(Some)
+    optional_addresses(d, "pools")
 }
 
 fn exclude_wallets<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<MultiChainAddress>, D::Error> {
@@ -1013,8 +1014,23 @@ fn addresses<'de, D: Deserializer<'de>>(
     d: D,
     field: &str,
 ) -> Result<Vec<MultiChainAddress>, D::Error> {
-    Vec::<String>::deserialize(d)?
-        .iter()
+    parse_addresses(Vec::<String>::deserialize(d)?, field)
+}
+
+/// An optional list of addresses. `null` reads as an absent list.
+fn optional_addresses<'de, D: Deserializer<'de>>(
+    d: D,
+    field: &str,
+) -> Result<Option<Vec<MultiChainAddress>>, D::Error> {
+    Option::<Vec<String>>::deserialize(d)?.map(|raw| parse_addresses(raw, field)).transpose()
+}
+
+/// Each address of `raw`. A malformed one is refused under `field`.
+fn parse_addresses<E: serde::de::Error>(
+    raw: Vec<String>,
+    field: &str,
+) -> Result<Vec<MultiChainAddress>, E> {
+    raw.iter()
         .map(|raw| raw.parse().map_err(|_| refused(field, "The value is not a valid address.")))
         .collect()
 }

@@ -1,16 +1,47 @@
 //! [`UiPlatform`], the terminals and listings attached to a token, a wallet, or a trade.
 
 use serde::{Deserialize, Serialize};
-use strum::{EnumIter, IntoEnumIterator};
+use strum::{EnumIter, IntoEnumIterator, IntoStaticStr};
 use utoipa::ToSchema;
 
 use crate::time::UnixMilliseconds;
 
+/// Each platform by the `platform_name` a trade row carries for it.
+const PLATFORM_NAMES: [(&str, UiPlatform); 26] = [
+    ("Axiom", UiPlatform::Axiom),
+    ("Banana Gun", UiPlatform::BananaGun),
+    ("Bloom", UiPlatform::Bloom),
+    ("BONKbot", UiPlatform::Bonkbot),
+    ("BtcTurk", UiPlatform::BtcTurk),
+    ("BullX", UiPlatform::BullX),
+    ("Click", UiPlatform::Click),
+    ("GMGN", UiPlatform::Gmgn),
+    ("Lucky Block", UiPlatform::LuckyBlock),
+    ("Maestro", UiPlatform::Maestro),
+    ("Manifold Trading", UiPlatform::ManifoldTrading),
+    ("MEVX", UiPlatform::Mevx),
+    ("Mintech", UiPlatform::Mintech),
+    ("Nighthawk", UiPlatform::Nighthawk),
+    ("Nova", UiPlatform::Nova),
+    ("OX.FUN", UiPlatform::OxFun),
+    ("Padre", UiPlatform::Padre),
+    ("PepeBoost", UiPlatform::PepeBoost),
+    ("Phantom", UiPlatform::Phantom),
+    ("Photon", UiPlatform::Photon),
+    ("SexBotSolana", UiPlatform::SexBotSolana),
+    ("Shuriken", UiPlatform::Shuriken),
+    ("SOL Sniper Bot", UiPlatform::SolSniperBot),
+    ("Sol Trading Bot", UiPlatform::SolTradingBot),
+    ("Trojan", UiPlatform::Trojan),
+    ("fomo", UiPlatform::Fomo),
+];
+
 /// A platform attached to a token, a wallet, or a trade.
 ///
 /// The fieldless variants are trading terminals, each described by its display name.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, EnumIter)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, EnumIter, IntoStaticStr)]
 #[serde(tag = "platform", rename_all = "camelCase")]
+#[strum(serialize_all = "camelCase")]
 pub enum UiPlatform {
     /// fomo.family, the terminal that routed the trade. The trader's profile is the `fomo`
     /// element of `identities`.
@@ -84,53 +115,56 @@ impl UiPlatform {
     /// The server produces each name; a new platform appears here when it ships there.
     #[must_use]
     pub fn from_platform_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "Axiom" => Self::Axiom,
-            "Banana Gun" => Self::BananaGun,
-            "Bloom" => Self::Bloom,
-            "BONKbot" => Self::Bonkbot,
-            "BtcTurk" => Self::BtcTurk,
-            "BullX" => Self::BullX,
-            "Click" => Self::Click,
-            "GMGN" => Self::Gmgn,
-            "Lucky Block" => Self::LuckyBlock,
-            "Maestro" => Self::Maestro,
-            "Manifold Trading" => Self::ManifoldTrading,
-            "MEVX" => Self::Mevx,
-            "Mintech" => Self::Mintech,
-            "Nighthawk" => Self::Nighthawk,
-            "Nova" => Self::Nova,
-            "OX.FUN" => Self::OxFun,
-            "Padre" => Self::Padre,
-            "PepeBoost" => Self::PepeBoost,
-            "Phantom" => Self::Phantom,
-            "Photon" => Self::Photon,
-            "SexBotSolana" => Self::SexBotSolana,
-            "Shuriken" => Self::Shuriken,
-            "SOL Sniper Bot" => Self::SolSniperBot,
-            "Sol Trading Bot" => Self::SolTradingBot,
-            "Trojan" => Self::Trojan,
-            "fomo" => Self::Fomo,
-            _ => return None,
-        })
+        PLATFORM_NAMES
+            .iter()
+            .find(|(known, _)| *known == name)
+            .map(|(_, platform)| platform.clone())
+    }
+
+    /// The `platform_name` a trade row carries for this platform; `None` for `Unknown`.
+    #[must_use]
+    pub fn platform_name(&self) -> Option<&'static str> {
+        PLATFORM_NAMES.iter().find(|(_, platform)| platform == self).map(|(name, _)| *name)
     }
 
     /// The platform whose wire tag is `tag` in any ASCII case, such as `bullx` for `bullX`.
     #[must_use]
     pub fn from_tag(tag: &str) -> Option<Self> {
-        Self::iter().find(|platform| {
-            // `Unknown` skips serializing, so it has no tag and matches nothing.
-            let Ok(body) = serde_json::to_value(platform) else {
-                return false;
-            };
-            body["platform"].as_str().is_some_and(|known| known.eq_ignore_ascii_case(tag))
-        })
+        Self::iter()
+            .find(|platform| platform.tag().is_some_and(|known| known.eq_ignore_ascii_case(tag)))
+    }
+
+    /// The platform's wire tag, such as `bullX`; `None` for `Unknown`, which has no tag.
+    #[must_use]
+    pub fn tag(&self) -> Option<&'static str> {
+        match self {
+            Self::Unknown => None,
+            platform => Some(platform.into()),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_tag_is_the_wire_tag() {
+        for platform in UiPlatform::iter().filter(|platform| *platform != UiPlatform::Unknown) {
+            let body = serde_json::to_value(&platform).expect("a platform serializes");
+            assert_eq!(platform.tag(), body["platform"].as_str(), "{platform:?}");
+        }
+        assert_eq!(UiPlatform::Unknown.tag(), None);
+    }
+
+    #[test]
+    fn each_terminal_round_trips_through_its_platform_name() {
+        for (name, platform) in PLATFORM_NAMES {
+            assert_eq!(UiPlatform::from_platform_name(name), Some(platform.clone()));
+            assert_eq!(platform.platform_name(), Some(name));
+        }
+        assert_eq!(UiPlatform::Unknown.platform_name(), None);
+    }
 
     #[test]
     fn an_unknown_platform_reads_as_unknown() {

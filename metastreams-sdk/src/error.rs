@@ -10,7 +10,7 @@ use tokio_tungstenite::tungstenite::error::ProtocolError;
 
 use metastreams_types::error::{ErrorDetail, ErrorEnvelope};
 
-use crate::stream::CloseReason;
+use crate::socket::CloseReason;
 
 const REQUEST_ID: &str = "x-request-id";
 

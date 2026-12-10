@@ -26,6 +26,12 @@ Read <https://docs.metastreams.io> before changing anything here — every type 
 | `search.rs` | The search query, its kinds and sorts, and the kind-tagged hits |
 | `error.rs` | `ErrorCode`, the `{error:{code,message,details?}}` envelope, and the marker that carries a detail through serde |
 | `stream.rs` | The WebSocket frames, each channel's filter typed to its name, update and exit payloads by `Subscription`, the `Throttled` marker, and the subprotocol a browser offers beside its session token |
+| `fast_swap.rs` | The `spot.swaps` filter and `UiFastSwap`, one swap decoded before its block is processed, with its trade reading |
+| `order.rs` | The order object, its create body, its query and page, and the swap outcomes |
+| `signer.rs` | The signer settings, the sign request with its unsigned transaction, the signed answer, and the signer socket's frames |
+| `liquidity.rs` | `UiSpotLiquidity`, one pool liquidity add or remove, its series and its query |
+| `fee_claim.rs` | The launchpad fee claims, their totals per recipient, and both queries |
+| `perps.rs` | The perpetual-futures market reads: funding, open interest, fills and liquidations |
 | `connect.rs` | `UiStreamConnection`, the direct stream URL and the token `POST /v1/stream/connect` answers |
 | `session.rs` | The session-token mint: its request body, and the token it answers |
 | `filter.rs` | The stream filter language: `TokenFilter`, its inclusive `Range`, and its `exclude` side; `TradeFilter`, `TransferFilter` and `CandleFilter` build on them |

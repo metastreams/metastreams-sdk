@@ -13,11 +13,12 @@ use crate::schema::{enum_values, open_enumeration};
 use crate::time::UnixMilliseconds;
 
 /// Every trigger the surface publishes, which the document lists as examples.
-const KNOWN_TRIGGERS: [BalanceTrigger; 4] = [
+const KNOWN_TRIGGERS: [BalanceTrigger; 5] = [
     BalanceTrigger::Trade,
     BalanceTrigger::Deposit,
     BalanceTrigger::Withdrawal,
     BalanceTrigger::FailedTx,
+    BalanceTrigger::AccountClose,
 ];
 
 /// Query for `GET /v1/balances`.
@@ -112,6 +113,8 @@ pub enum BalanceTrigger {
     Withdrawal,
     /// Fees deducted on a failed transaction.
     FailedTx,
+    /// Rent that a closed token account returned to its owner.
+    AccountClose,
     /// Authoritative point-in-time chain read, not caused by an observed transaction.
     Snapshot,
 }
@@ -229,6 +232,7 @@ mod tests {
             BalanceTrigger::Deposit => Some(1),
             BalanceTrigger::Withdrawal => Some(2),
             BalanceTrigger::FailedTx => Some(3),
+            BalanceTrigger::AccountClose => Some(4),
             BalanceTrigger::Snapshot => None,
         };
         for (index, trigger) in KNOWN_TRIGGERS.iter().enumerate() {

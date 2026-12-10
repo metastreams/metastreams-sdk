@@ -15,138 +15,22 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::time::{Instant, interval_at, sleep_until, timeout};
 use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::protocol::CloseFrame;
-use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tracing::{debug, warn};
 
 use metastreams_types::candle::{CandleDenomination, CandleMetric};
-use metastreams_types::error::{ErrorCode, ErrorDetail};
+use metastreams_types::error::ErrorDetail;
 use metastreams_types::filter::CandleFilter;
 use metastreams_types::stream::{
     ClientMessage, ServerMessage, SubscribeOptions, Subscription, SubscriptionId, Throttled,
 };
 
-use crate::constants::{
-    CLOSE_GRACE, COMMAND_BUFFER, IDLE_TIMEOUT, PING_INTERVAL, SUBSCRIPTION_BUFFER,
-};
+use crate::constants::{COMMAND_BUFFER, SUBSCRIPTION_BUFFER};
 use crate::error::{MetastreamsError, Result};
-
-/// Why a subscription ends. Each one is transient except [`KeyRevoked`](Self::KeyRevoked),
-/// [`CreditsExhausted`](Self::CreditsExhausted), and [`Failed`](Self::Failed) for a fault not the
-/// server's.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CloseReason {
-    /// The server closes the socket with `4008` because the socket reads too slowly.
-    SlowConsumer,
-    /// This subscription's buffer is full, so the SDK closes this subscription only.
-    Lagged,
-    /// The server closes the socket with `1001` to drain for a restart.
-    ServerRestarting,
-    /// The server closes the socket with `1008` for a revoked key.
-    KeyRevoked,
-    /// The server closes the socket with `4402` because the organization's credits this billing
-    /// period reach its plan's limit.
-    CreditsExhausted,
-    /// The server closes the socket with a code this build does not name.
-    Other {
-        /// The close code.
-        code: u16,
-        /// The close reason text.
-        reason: String,
-    },
-    /// The socket ends without a close the server names.
-    Lost(LostCause),
-    /// The server ends this subscription only, with an `error` frame that names it.
-    Failed(Box<ErrorDetail>),
-    /// This side closes the socket with [`StreamConnection::close`] or by dropping the connection.
-    Client,
-}
-
-impl CloseReason {
-    /// Whether a new socket can carry the subscription again.
-    #[must_use]
-    pub fn is_transient(&self) -> bool {
-        match self {
-            Self::KeyRevoked | Self::CreditsExhausted => false,
-            // A channel the organization lost does not come back on a new socket.
-            Self::Failed(error) => {
-                matches!(error.code, ErrorCode::InternalError | ErrorCode::ServiceUnavailable)
-            }
-            Self::SlowConsumer
-            | Self::Lagged
-            | Self::ServerRestarting
-            | Self::Other { .. }
-            | Self::Lost(_)
-            | Self::Client => true,
-        }
-    }
-
-    /// The reason for a task that ends without publishing one, such as by a panic.
-    fn task_ended() -> Self {
-        Self::Lost(LostCause::TaskEnded)
-    }
-
-    fn from_frame(frame: Option<CloseFrame>) -> Self {
-        let Some(frame) = frame else {
-            return Self::Lost(LostCause::NoCloseCode);
-        };
-        match u16::from(frame.code) {
-            1001 => Self::ServerRestarting,
-            1008 => Self::KeyRevoked,
-            4008 => Self::SlowConsumer,
-            4402 => Self::CreditsExhausted,
-            code => Self::Other { code, reason: frame.reason.as_str().to_owned() },
-        }
-    }
-}
-
-impl fmt::Display for CloseReason {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::SlowConsumer => f.write_str("slow consumer (4008)"),
-            Self::Lagged => f.write_str("the subscription's buffer filled"),
-            Self::ServerRestarting => f.write_str("server restarting (1001)"),
-            Self::KeyRevoked => f.write_str("key revoked (1008)"),
-            Self::CreditsExhausted => f.write_str("credits exhausted (4402)"),
-            Self::Other { code, reason } => write!(f, "{reason} ({code})"),
-            Self::Lost(cause) => write!(f, "connection lost: {cause}"),
-            Self::Failed(error) => {
-                write!(f, "the server ended it with {:?}: {}", error.code, error.message)
-            }
-            Self::Client => f.write_str("closed by the client"),
-        }
-    }
-}
-
-/// Why a socket ends without a close the server names.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LostCause {
-    /// The server sends a close frame without a code.
-    NoCloseCode,
-    /// The connection ends without a close frame.
-    Ended,
-    /// The server sends no frame within the idle timeout, not even a `pong`.
-    IdleTimeout,
-    /// A read or write on the socket fails.
-    Transport(String),
-    /// The SDK's socket task ends without a reason, such as by a panic.
-    TaskEnded,
-}
-
-impl fmt::Display for LostCause {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoCloseCode => f.write_str("the server closed without a code"),
-            Self::Ended => f.write_str("the socket ended"),
-            Self::IdleTimeout => f.write_str("no frame within the idle timeout"),
-            Self::Transport(error) => f.write_str(error),
-            Self::TaskEnded => f.write_str("the stream task ended"),
-        }
-    }
-}
+use crate::socket::{
+    CloseReason, Keepalive, LostCause, close_socket, closed_error, read_frame, wait_closed,
+};
 
 /// One open `/v1/stream` socket.
 ///
@@ -250,8 +134,7 @@ impl StreamConnection {
     }
 
     fn closed_error(&self) -> MetastreamsError {
-        let reason = self.closed.borrow().clone();
-        MetastreamsError::Closed(reason.unwrap_or_else(CloseReason::task_ended))
+        closed_error(&self.closed)
     }
 }
 
@@ -412,43 +295,28 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Driver<T> {
     }
 
     async fn serve(&mut self) -> CloseReason {
-        let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
-        let mut last_heard = Instant::now();
-        // A frame moves only `last_heard`. The timer moves to the new deadline when it fires.
-        let idle = sleep_until(last_heard + IDLE_TIMEOUT);
-        tokio::pin!(idle);
+        let mut keepalive = Keepalive::new();
         loop {
             let outcome = tokio::select! {
                 frame = self.socket.next() => {
-                    last_heard = Instant::now();
-                    match frame {
-                        Some(Ok(Message::Text(text))) => self.on_text(text.as_str()).await,
-                        Some(Ok(Message::Close(frame))) => {
-                            // tungstenite queues the reply to a close, and only a flush sends it.
-                            let _ = timeout(CLOSE_GRACE, self.socket.flush()).await;
-                            return CloseReason::from_frame(frame);
-                        }
-                        Some(Ok(_)) => Ok(()),
-                        Some(Err(error)) => Err(error),
-                        None => return CloseReason::Lost(LostCause::Ended),
+                    keepalive.heard();
+                    match read_frame(&mut self.socket, frame).await {
+                        Ok(Some(text)) => self.on_text(text.as_str()).await,
+                        Ok(None) => Ok(()),
+                        Err(reason) => return reason,
                     }
                 }
                 command = self.inbox.recv() => match command {
                     Some(command) => self.on_command(command).await,
                     None => {
-                        self.close().await;
+                        close_socket(&mut self.socket).await;
                         return CloseReason::Client;
                     }
                 },
-                () = &mut idle => {
-                    let deadline = last_heard + IDLE_TIMEOUT;
-                    if deadline <= Instant::now() {
-                        return CloseReason::Lost(LostCause::IdleTimeout);
-                    }
-                    idle.as_mut().reset(deadline);
-                    Ok(())
-                }
-                _ = ping.tick() => self.send(&ClientMessage::Ping).await,
+                due = keepalive.due() => match due {
+                    Ok(()) => self.send(&ClientMessage::Ping).await,
+                    Err(reason) => return reason,
+                },
             };
             if let Err(error) = outcome {
                 return CloseReason::Lost(LostCause::Transport(error.to_string()));
@@ -574,18 +442,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Driver<T> {
         let text = serde_json::to_string(message).expect("a client frame serializes to JSON");
         self.socket.send(Message::text(text)).await
     }
-
-    /// Sends a normal close, then reads until the server's echo.
-    async fn close(&mut self) {
-        let normal = CloseFrame { code: CloseCode::Normal, reason: "".into() };
-        let _ = timeout(CLOSE_GRACE, async {
-            // A socket dropped before the echo can reset the server's read of the close.
-            if self.socket.close(Some(normal)).await.is_ok() {
-                while let Some(Ok(_)) = self.socket.next().await {}
-            }
-        })
-        .await;
-    }
 }
 
 /// `throttle` in whole milliseconds, rounded up so the server's gap is never shorter. Rounded
@@ -598,17 +454,17 @@ fn unsubscribe(channel: &'static str, id: SubscriptionId) -> ClientMessage {
     ClientMessage::Unsubscribe { channel: channel.to_owned(), subscription_id: Some(id) }
 }
 
-/// Waits for the reason the socket's task publishes as it ends.
-async fn wait_closed(mut closed: watch::Receiver<Option<CloseReason>>) -> CloseReason {
-    match closed.wait_for(Option::is_some).await {
-        Ok(reason) => reason.clone().unwrap_or_else(CloseReason::task_ended),
-        Err(_) => CloseReason::task_ended(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use tokio::time::{Instant, timeout};
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+    use metastreams_types::error::ErrorCode;
+
+    use crate::constants::{IDLE_TIMEOUT, PING_INTERVAL};
 
     use std::future::Future;
 
@@ -873,8 +729,8 @@ mod tests {
     }
 
     async fn update<F: Subscription>(socket: &mut ServerSocket, id: SubscriptionId, data: Value) {
-        let update =
-            ServerMessage::Update { channel: F::CHANNEL.into(), subscription_id: id, data };
+        let channel = F::CHANNEL.into();
+        let update = ServerMessage::Update { channel, subscription_id: id, data, timing: None };
         write(socket, &update).await;
     }
 
@@ -941,6 +797,8 @@ mod tests {
             "symbol": "SOL",
             "decimals": 9,
             "supply": "1000000000",
+            "totalSupply": "1000000000",
+            "fdv": money,
             "logo": {
                 "small": format!("https://cdn.click.trade/{MINT}_16x16.webp"),
                 "medium": format!("https://cdn.click.trade/{MINT}_60x60.webp"),
@@ -1461,6 +1319,25 @@ mod tests {
 
         let end = candles.next().await.expect("an item").expect_err("a close");
         assert!(matches!(&end, MetastreamsError::Closed(CloseReason::CreditsExhausted)));
+        assert!(!end.is_transient());
+    }
+
+    #[tokio::test]
+    async fn a_plan_that_sells_no_streams_is_not_transient() {
+        let (provider, _server) = serve(|mut socket| async move {
+            ack(&mut socket).await;
+            let close =
+                CloseFrame { code: CloseCode::from(4403), reason: "plan excludes streams".into() };
+            socket.close(Some(close)).await.expect("a close");
+            drain(socket).await;
+        })
+        .await;
+
+        let connection = provider.connect().await.expect("a socket");
+        let mut candles = connection.subscribe(&candles()).await.expect("an ack");
+
+        let end = candles.next().await.expect("an item").expect_err("a close");
+        assert!(matches!(&end, MetastreamsError::Closed(CloseReason::PlanExcluded)));
         assert!(!end.is_transient());
     }
 

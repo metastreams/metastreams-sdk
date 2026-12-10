@@ -1,16 +1,18 @@
-//! The trade object: `UiSpotTrade`, one executed swap on a token.
+//! The trade object: `UiSpotTrade`, one wallet's trade of a token.
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize};
 use strum::{Display, EnumIter, EnumString};
-use utoipa::openapi::schema::{Array, ArrayBuilder};
+use utoipa::openapi::schema::{Array, ArrayBuilder, Object};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::address::MultiChainAddress;
 use crate::chain::SpotChain;
 use crate::decimal::Decimal;
+use crate::filter::TradeFilter;
 use crate::money::UiMoney;
 use crate::schema::{enum_values, open_enumeration};
+use crate::sort::SortOrder;
 use crate::time::UnixMilliseconds;
 use crate::token::platform::UiPlatform;
 
@@ -105,7 +107,88 @@ impl TradesQuery {
     }
 }
 
-/// One executed swap on the token.
+/// The body of `POST /v1/trades`: trade history under any `spot.trades` filter.
+///
+/// `filter` takes every key a `spot.trades` subscription takes. A `timestamp` order reads newest
+/// first and pages back through history. Any other order ranks one window of trades by that
+/// value, and needs `fromAt`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TradeSearch {
+    /// The trades to keep, as a `spot.trades` subscription names them.
+    #[serde(default)]
+    pub filter: TradeFilter,
+    /// Window start, inclusive. A ranking needs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_at: Option<UnixMilliseconds>,
+    /// Window end, exclusive. When absent, a feed ends at now. A ranking ends at its widest
+    /// window past `fromAt`, or at now when that is earlier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_at: Option<UnixMilliseconds>,
+    /// The value that orders the trades; `timestamp` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_by: Option<TradeSortField>,
+    /// `desc` when absent. A `timestamp` order is always `desc`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<SortOrder>,
+    /// Trades per page, 20 when absent. A value outside 1–100 is clamped into it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// Opaque cursor from the previous page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+}
+
+impl TradeSearch {
+    /// Trades per page, clamped to `1..=`[`TRADES_LIMIT_MAX`].
+    #[must_use]
+    pub fn limit(&self) -> u32 {
+        trades_limit(self.limit)
+    }
+}
+
+/// The value a trade search orders by. Each value but `timestamp` is a range key of the filter.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema, EnumIter,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum TradeSortField {
+    /// The trade's block time.
+    #[default]
+    Timestamp,
+    /// Trade value in USD.
+    VolumeUsd,
+    /// Trade value in the chain's gas asset.
+    VolumeNative,
+    /// Token units traded.
+    Amount,
+    /// Fill price in USD.
+    PriceUsd,
+    /// Fill price in the chain's gas asset.
+    PriceNative,
+    /// Market cap at the fill price, in USD.
+    MarketCapUsd,
+    /// Market cap at the fill price, in the chain's gas asset.
+    MarketCapNative,
+    /// Pool liquidity at the trade, in USD.
+    LiquidityUsd,
+    /// Pool liquidity at the trade, in the chain's gas asset.
+    LiquidityNative,
+    /// Validator tips and MEV bribes, in USD.
+    FeesValidatorUsd,
+    /// Validator tips and MEV bribes, in the chain's gas asset.
+    FeesValidatorNative,
+    /// The trading terminal's cut, in USD.
+    FeesPlatformUsd,
+    /// The trading terminal's cut, in the chain's gas asset.
+    FeesPlatformNative,
+}
+
+/// One wallet's trade of the token. A route through several pools nets into one trade, from its
+/// start token to its end token. On Solana, a route nets only when exactly one end is a quote
+/// asset. Otherwise each leg is its own trade. On EVM chains, a route between two tokens that
+/// are not quote assets gives no trade. A token that a netted route only passes through gets no
+/// trade. Its candles and volume still count each of its legs against a quote asset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiSpotTrade {
@@ -120,7 +203,7 @@ pub struct UiSpotTrade {
     pub name: String,
     /// Traded token's symbol; empty until the token's metadata resolves.
     pub symbol: String,
-    /// Wallet that sent the swap.
+    /// Wallet that made the trade.
     pub trader: String,
     /// On-chain transaction hash.
     pub transaction_hash: String,
@@ -146,7 +229,9 @@ pub struct UiSpotTrade {
     /// Trader's resolved identities, one element per source.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub identities: Vec<UiWalletIdentity>,
-    /// When the trade executed.
+    /// Block time of the trade. On Solana it can be an earlier slot's time, usually the previous
+    /// slot's. So it can run a second or more early. When the API holds no block time at or
+    /// before the trade's slot, it is the time the API indexed the trade.
     pub timestamp: UnixMilliseconds,
 }
 
@@ -167,6 +252,7 @@ pub struct UiSpotTrades {
 #[serde(rename_all = "camelCase")]
 pub struct UiWalletIdentity {
     /// Who resolved this identity.
+    #[schema(schema_with = open_identity_source)]
     pub source: IdentitySource,
     /// The wallet's handle on the source.
     pub handle: Option<String>,
@@ -260,7 +346,7 @@ pub enum TradeDirection {
 /// A classification the classifier put on a wallet.
 ///
 /// The predicate behind a flag varies by chain and by the pipeline that set it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, EnumIter)]
 #[serde(rename_all = "snake_case")]
 pub enum WalletFlag {
     /// Wallet participated in bundle trading.
@@ -292,6 +378,13 @@ pub enum WalletFlag {
     Phishing,
     /// Wallet listed for sale on a wallet marketplace; the flag stays under the buyer.
     Marketplace,
+    /// Wallet has traded through a transaction the Proxima bundler built.
+    Proxima,
+    /// Wallet is the token's own contract.
+    TokenContract,
+    /// Wallet is the authority of a pool's buyback vault: it buys the pool's token, and the pool
+    /// burns the token.
+    Boost,
 }
 
 /// Who resolved an identity.
@@ -310,13 +403,15 @@ pub enum IdentitySource {
     Axiom,
     /// An Arkham Intel label or entity.
     Arkham,
+    /// The API's list of well-known accounts.
+    Registry,
     /// A source this build does not name. A reader skips its element rather than fail the row.
     #[serde(other)]
     Unknown,
 }
 
 /// What named the trader of an EVM trade.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TraderSource {
     /// The swap's own output recipient, or the wallet behind it.
@@ -355,11 +450,33 @@ pub enum TraderSource {
     /// The account whose holding of the traded token changed most, where an EOA paid the input for
     /// it.
     NetHolder,
-    /// The one account that kept the output, where no account paid the input and the sender is
-    /// not a party.
+    /// The one account that kept the output, where the sender is not a party. Either no account
+    /// paid the input, or a contract funded this EOA or 7702 wallet. In the second case, the
+    /// account paid the venues itself and is not a custodian.
     NetReceiver,
     /// The account that paid the input out of what the input token's own contract sent it.
     TokenFunded,
+    /// A declared custodian, or a declared solver's payout router, settled this account's trade.
+    Registry,
+    /// The delegated wallet whose signed executor batch paid the input.
+    ExecutorBatch,
+    /// The delegated wallet whose signed executor call paid the input.
+    ExecutorCall,
+    /// The owner of the Permit2 permit that paid the input.
+    Permit2,
+    /// The authorizer of the EIP-3009 transfer that paid the input.
+    Eip3009,
+    /// The owner of the batch settlement order that paid the input.
+    CowOrder,
+    /// The owner whose signature made a Safe pay the input.
+    Safe,
+    /// The smart account of the ERC-4337 user operation that paid the input.
+    UserOp,
+    /// The signer of a transaction whose Safe module run paid the input. The Safe only holds the
+    /// funds.
+    SafeModule,
+    /// The wallet whose Calibur batch, signed by its root key, paid the input.
+    Calibur,
 }
 
 /// `limit`, or the default when absent, clamped to `1..=`[`TRADES_LIMIT_MAX`].
@@ -380,6 +497,15 @@ pub(crate) fn open_wallet_flags() -> Array {
             enum_values::<WalletFlag>(),
         ))
         .build()
+}
+
+/// The published `source` schema: an open string, since new sources join.
+fn open_identity_source() -> Object {
+    open_enumeration(
+        "Who resolved a trader's identity. This is an open enumeration: keep a value you do not \
+         recognize.",
+        enum_values::<IdentitySource>(),
+    )
 }
 
 /// The `flags` this build names.

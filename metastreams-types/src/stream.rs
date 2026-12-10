@@ -15,12 +15,15 @@ use crate::chain::{SpotChain, de};
 use crate::decimal::Decimal;
 use crate::discovery::{SpotPulseSubscriptionConfig, UiSpotPulseUpdate};
 use crate::error::{ErrorDetail, FieldError};
+use crate::fast_swap::{FastSwapsFilter, UiFastSwap};
 use crate::filter::{CandleFilter, TokenFilter, TradeFilter, TransferFilter};
 use crate::native_price::UiNativePrice;
+use crate::order::Order;
 use crate::position::UiSpotPosition;
 use crate::thesis::{ThesisSourceFilter, UiTokenThesis};
+use crate::time::UnixMilliseconds;
 use crate::token::UiSpotToken;
-use crate::token::holders::UiSpotHolder;
+use crate::token::holders::{HolderPeriod, UiSpotHolder};
 use crate::trade::{UiSpotTrade, WalletFilter};
 use crate::transfer::UiSpotTransfer;
 use crate::trending::{SpotTrendingFilter, UiSpotTrendingDelta};
@@ -28,6 +31,9 @@ use crate::trending::{SpotTrendingFilter, UiSpotTrendingDelta};
 /// The subprotocol a browser offers beside its session token on the handshake, and the one the
 /// server selects.
 pub const SUBPROTOCOL: &str = "metastreams.v1";
+
+/// The subprotocol a partner's browser offers in place of [`SUBPROTOCOL`], which names no one.
+pub const NEUTRAL_SUBPROTOCOL: &str = "v1";
 
 /// A channel's filter object, typed to the channel it opens and the payloads its frames carry.
 pub trait Subscription: Serialize {
@@ -120,7 +126,8 @@ impl Subscription for SpotPositionsFilter {
     type Exit = NoExit;
 }
 
-/// `spot.holders` filter: one token on one chain, optionally narrowed to wallet classifications.
+/// `spot.holders` filter: one token on one chain at one period, optionally narrowed to wallet
+/// classifications.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SpotHoldersFilter {
@@ -133,6 +140,10 @@ pub struct SpotHoldersFilter {
     /// Wallet classifications to keep, as the holders read's `flags`; empty keeps every holder.
     #[serde(default, deserialize_with = "flags", skip_serializing_if = "Vec::is_empty")]
     pub flags: Vec<WalletFilter>,
+    /// The span each row's trading figures cover, as the holders read's `period`; `lifetime`
+    /// when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<HolderPeriod>,
 }
 
 impl Subscription for SpotHoldersFilter {
@@ -196,6 +207,12 @@ impl Subscription for NativePricesFilter {
     type Exit = NoExit;
 }
 
+impl Subscription for FastSwapsFilter {
+    const CHANNEL: &'static str = "spot.swaps";
+    type Update = UiFastSwap;
+    type Exit = NoExit;
+}
+
 impl Subscription for SpotTrendingFilter {
     const CHANNEL: &'static str = "spot.trending";
     type Update = Vec<UiSpotTrendingDelta>;
@@ -205,6 +222,26 @@ impl Subscription for SpotTrendingFilter {
 impl Subscription for SpotPulseSubscriptionConfig {
     const CHANNEL: &'static str = "spot.discovery";
     type Update = UiSpotPulseUpdate;
+    type Exit = NoExit;
+}
+
+/// `spot.orders` filter: the organization's orders, narrowed by wallet and token. `{}` keeps every
+/// order.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SpotOrdersFilter {
+    /// Wallets to keep, 1 to 100; absent keeps every wallet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallets: Option<Vec<MultiChainAddress>>,
+    /// Tokens to keep, 1 to 100; absent keeps every token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<Vec<MultiChainAddress>>,
+}
+
+/// Each update is one order's whole object after it changes.
+impl Subscription for SpotOrdersFilter {
+    const CHANNEL: &'static str = "spot.orders";
+    type Update = Order;
     type Exit = NoExit;
 }
 
@@ -280,6 +317,26 @@ pub struct SubscribeOptions {
     pub denomination: Option<CandleDenomination>,
 }
 
+/// What a `GET /v1/stream` handshake asks for beside its credential.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamQuery {
+    /// Whether each update frame on the socket carries its [`FrameTiming`].
+    #[serde(default)]
+    pub timing: bool,
+}
+
+/// When the API read an update's data, and when the server sent the update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameTiming {
+    /// When the API first read the data from its chain; absent when it holds no such time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received_at: Option<UnixMilliseconds>,
+    /// When the server began to write the frame.
+    pub sent_at: UnixMilliseconds,
+}
+
 /// A frame the server sends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", rename_all_fields = "camelCase")]
@@ -307,6 +364,9 @@ pub enum ServerMessage {
         subscription_id: SubscriptionId,
         /// The channel's payload shape.
         data: serde_json::Value,
+        /// The update's timing, on a socket whose handshake asked for it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timing: Option<FrameTiming>,
     },
     /// Something the subscription matched stopped matching. Unbilled.
     Exit {
@@ -417,6 +477,16 @@ mod tests {
             channel: Cow::Borrowed("spot.trades"),
             subscription_id,
             data: serde_json::json!({ "id": "t1" }),
+            timing: None,
+        });
+        round_trip(ServerMessage::Update {
+            channel: Cow::Borrowed("spot.trades"),
+            subscription_id,
+            data: serde_json::json!({ "id": "t1" }),
+            timing: Some(FrameTiming {
+                received_at: Some(UnixMilliseconds(1_763_560_000_123)),
+                sent_at: UnixMilliseconds(1_763_560_000_136),
+            }),
         });
         round_trip(ServerMessage::Exit {
             channel: Cow::Borrowed("spot.tokens"),
@@ -609,14 +679,21 @@ mod tests {
     }
 
     #[test]
-    fn a_holders_filter_round_trips_with_its_flags() {
+    fn a_holders_filter_round_trips_with_its_flags_and_period() {
         let token = "So11111111111111111111111111111111111111112";
-        let json =
+        let flagged =
             serde_json::json!({ "chain": "solana", "token": token, "flags": ["fomo", "sniper"] });
-        let filter: SpotHoldersFilter = serde_json::from_value(json.clone()).expect("parses");
+        let filter: SpotHoldersFilter = serde_json::from_value(flagged.clone()).expect("parses");
 
         assert_eq!(filter.flags, [WalletFilter::Fomo, WalletFilter::Sniper]);
-        assert_eq!(serde_json::to_value(&filter).expect("serializes"), json);
+        assert_eq!(filter.period, None);
+        assert_eq!(serde_json::to_value(&filter).expect("serializes"), flagged);
+
+        let cycle = serde_json::json!({ "chain": "solana", "token": token, "period": "cycle" });
+        let filter: SpotHoldersFilter = serde_json::from_value(cycle.clone()).expect("parses");
+
+        assert_eq!(filter.period, Some(HolderPeriod::Cycle));
+        assert_eq!(serde_json::to_value(&filter).expect("serializes"), cycle);
     }
 
     #[test]
@@ -630,11 +707,12 @@ mod tests {
     }
 
     #[test]
-    fn a_holders_filter_refuses_an_unknown_key_or_flag_and_needs_a_token() {
+    fn a_holders_filter_refuses_an_unknown_key_flag_or_period_and_needs_a_token() {
         let token = "So11111111111111111111111111111111111111112";
         for json in [
             serde_json::json!({ "chain": "solana", "token": token, "wallets": [token] }),
             serde_json::json!({ "chain": "solana", "token": token, "flags": ["watchlist"] }),
+            serde_json::json!({ "chain": "solana", "token": token, "period": "forever" }),
             serde_json::json!({ "chain": "solana" }),
         ] {
             let read = serde_json::from_value::<SpotHoldersFilter>(json.clone());
@@ -668,6 +746,25 @@ mod tests {
             serde_json::json!({ "chain": "solana" }),
         ] {
             let read = serde_json::from_value::<SpotThesesFilter>(json.clone());
+            assert!(read.is_err(), "{json} parses");
+        }
+    }
+
+    #[test]
+    fn an_orders_filter_round_trips_and_refuses_an_unknown_key() {
+        let wallet = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
+        let json = serde_json::json!({ "wallets": [wallet], "tokens": [wallet] });
+        let filter: SpotOrdersFilter = serde_json::from_value(json.clone()).expect("parses");
+
+        assert_eq!(serde_json::to_value(&filter).expect("serializes"), json);
+        let every = serde_json::from_value::<SpotOrdersFilter>(serde_json::json!({}));
+        assert_eq!(every.expect("{} keeps every order"), SpotOrdersFilter::default());
+        for json in [
+            serde_json::json!({ "lifecycle": "open" }),
+            serde_json::json!({ "wallets": wallet }),
+            serde_json::json!({ "tokens": ["not an address"] }),
+        ] {
+            let read = serde_json::from_value::<SpotOrdersFilter>(json.clone());
             assert!(read.is_err(), "{json} parses");
         }
     }

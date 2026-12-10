@@ -2,6 +2,39 @@
 
 All notable changes to the two crates in this repository. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both crates share one version.
 
+## 0.6.0 - 2026-12-10
+
+### Breaking
+
+- `SpotChain::Base` and `SpotChain::Starknet`, and `AddressFamily::Starknet`. The API serves Base and Starknet, so a `match` on either enum needs the new arms.
+- `MultiChainAddress` reads a Starknet felt: `0x` and 41 to 64 hex digits, written back as 64 lowercase digits. Such text used to fail to parse. `UiWalletAddresses` gains `starknet`.
+- `CloseReason::PlanExcluded`: the server closes the socket with `4403` because the organization's plan sells no streams. It is not transient.
+- `GET /v1/search` answers a bare list of hits, and a token hit is the full `UiSpotToken`. `UiAssetSearchResponse` and `UiSpotSearchToken` are gone. A wallet hit carries its `identities`.
+- `holders` pages: `HolderSeriesQuery.cursor`, and `UiHolderSeries.next_cursor` and `has_more`. `UiHolderSeries.top10` is an `Option`, `null` on every page after the first. `UiHolderSeries::of` is gone.
+- `ohlcv` pages: `CandleSeriesQuery.cursor` and `pool`, and `UiCandleSeries.next_cursor` and `has_more`.
+- `SpotHoldersFilter.period` picks the span each holder row's trading figures cover.
+- `ServerMessage::Update` carries `timing`, a `FrameTiming`, on a socket whose handshake asked for it.
+- `UiSpotToken.supply` is the circulating supply. `total_supply` and `fdv` are new, and `UiTokenHolders.token_contract_pct` is the share the token's own contract holds.
+- `UiSpotPortfolioChain` gains `native_observed` and `stables_observed`, and `UiWalletDescriptor` gains `identities`, who the wallet is on each chain.
+- New variants of open enums: `BalanceTrigger::AccountClose`; the `WalletFlag` values `Proxima`, `TokenContract` and `Boost`; `IdentitySource::Registry`; ten `TraderSource` values; and the `ErrorCode` values the order paths and other new routes answer, such as `IDEMPOTENCY_KEY_REUSED`, `ORDER_LIMIT_REACHED` and `ORDER_IN_FLIGHT`.
+- `SpotTokenFilters` takes the creator's token counts and the tax filters: `dev_tokens_created`, `dev_tokens_migrated`, `tax_percent`, `exclude_high_sell_tax` and the `tax_to_*_percent` split.
+
+### Added
+
+- Orders: `order_create` (`POST /v1/orders`, with an idempotency key), `orders` (`GET /v1/orders`) and `order_cancel` (`DELETE /v1/orders/{id}`), the `order` module, and the `spot.orders` channel through `SpotOrdersFilter`.
+- Signing: `connect_signer` opens the `/v1/signer/stream` socket as a `SignerConnection`, which yields `SignerEvent`s and answers through `SignerAnswers`. `signer_settings` and `signer_settings_set` read and set the callback URL. The `signer` module holds the sign request, the unsigned and signed transactions, and the socket frames.
+- `asset_search` (`GET /v1/search`).
+- The `spot.swaps` channel through `FastSwapsFilter`: each swap as soon as its log is decoded, before its block is processed.
+- `TradeSearch` and `TradeSortField`, the body of `POST /v1/trades`, and the `liquidity`, `fee_claim` and `perps` modules with the queries and responses of their reads. The SDK has no method for these reads yet.
+- `UiPlatform::tag` and `UiPlatform::platform_name`.
+- `stream::NEUTRAL_SUBPROTOCOL` and `stream::StreamQuery`.
+- `Uuid` re-exported at the crate root.
+
+### Changed
+
+- `metastreams-types` depends on `alloy-primitives` for the EVM fields of a sign request, and re-exports its `Address`, `Bytes` and `U256` from `signer`.
+- A list of malformed wallets or tokens is refused as "a Solana, EVM or Starknet address".
+
 ## 0.5.0 - 2026-11-23
 
 ### Breaking

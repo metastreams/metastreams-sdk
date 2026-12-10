@@ -113,6 +113,12 @@ pub struct SpotTokenFilters {
     /// token passes.
     pub twitter_reuse_count: Option<FilterRange<u64>>,
 
+    /// Filter by how many tokens the creator has deployed. A bound excludes a token with no count.
+    pub dev_tokens_created: Option<FilterRange<u64>>,
+
+    /// Filter by how many of the creator's tokens graduated. A bound excludes a token with no count.
+    pub dev_tokens_migrated: Option<FilterRange<u64>>,
+
     /// Filter by token age in minutes since creation
     pub age_minutes: Option<FilterRange<u64>>,
 
@@ -140,6 +146,34 @@ pub struct SpotTokenFilters {
 
     /// Filter by sell transaction count
     pub sells: Option<FilterRange<u64>>,
+
+    /// Filter by the total fee of the costlier side, in percent, launchpad and pool fees
+    /// included. A bound excludes a token with no reading, which includes every untaxed token.
+    pub tax_percent: Option<FilterRange<Decimal>>,
+
+    /// Exclude tokens whose sell pays 50% or more in total. A token with no sell reading stays,
+    /// and `false` adds no condition.
+    pub exclude_high_sell_tax: Option<bool>,
+
+    /// Filter by the percent of the tax the token burns. A bound excludes a token with no split.
+    /// Only a token whose contract sets a buy or sell tax has a split.
+    pub tax_to_burn_percent: Option<FilterRange<Decimal>>,
+
+    /// Filter by the percent of the tax paid to holders as a dividend; see
+    /// `taxToBurnPercent`.
+    pub tax_to_dividends_percent: Option<FilterRange<Decimal>>,
+
+    /// Filter by the percent of the tax added to the token's liquidity; see
+    /// `taxToBurnPercent`.
+    pub tax_to_liquidity_percent: Option<FilterRange<Decimal>>,
+
+    /// Filter by the percent of the tax paid into the launch's revenue vault; see
+    /// `taxToBurnPercent`.
+    pub tax_to_vault_percent: Option<FilterRange<Decimal>>,
+
+    /// Filter by the percent of the tax paid to the creator's own address; see
+    /// `taxToBurnPercent`. A tax wallet that is not the creator counts toward no filter.
+    pub tax_to_dev_percent: Option<FilterRange<Decimal>>,
 
     /// Maximum minutes since last trading activity. Tokens with no trades
     /// within this window are excluded. Uses `last_updated` as proxy since

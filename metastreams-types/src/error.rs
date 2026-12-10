@@ -54,6 +54,8 @@ pub enum ErrorCode {
     MembershipInactive,
     /// An admin action by a user whose email is not verified.
     EmailNotVerified,
+    /// An approval of an agent login from a session that signed in too long ago.
+    FreshSignInRequired,
     /// Sign-up with an email that already has an account.
     EmailTaken,
     /// The account is already a member of the organization.
@@ -76,6 +78,24 @@ pub enum ErrorCode {
     UnsupportedMediaType,
     /// An image over its pixel or frame limit.
     ImageTooLarge,
+    /// A demo build past the caller's allowance.
+    DemoLimitReached,
+    /// A demo build while the caller's previous build still runs.
+    DemoBuildInFlight,
+    /// An anonymous demo build without a Turnstile token that verifies.
+    DemoChallengeFailed,
+    /// A staff action only a staff admin may take, by a staff member of another role.
+    StaffAdminRequired,
+    /// A demo publish past the owner's published-demo cap.
+    DemoPublishLimitReached,
+    /// A create whose `X-Idempotency-Key` an earlier create used for another order.
+    IdempotencyKeyReused,
+    /// A create that would take the organization past its open-order cap.
+    OrderLimitReached,
+    /// A cancel of an order while one of its swaps is under way. The cancel holds until it ends.
+    OrderInFlight,
+    /// A delete of an organization that holds orders. Their swap records stay.
+    OrganizationHasOrders,
     /// A code this build does not name. Read-only: the server never sends it.
     #[serde(other, skip_serializing)]
     Unknown,

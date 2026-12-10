@@ -47,9 +47,18 @@ pub struct UiSpotToken {
     pub card: UiSpotPulseToken,
     /// Token decimals.
     pub decimals: u8,
-    /// Total supply.
-    #[schema(value_type = Decimal, examples("1000000000"))]
+    /// Circulating supply: total supply minus burn-sink balances. A token whose supply no
+    /// reading backs yet shows its first supply plus its mints, less its burns and the tokens
+    /// sent to a burn sink. Market cap and every holder percent use it.
+    #[schema(value_type = Decimal, examples("300000000"))]
     pub supply: Decimal,
+    /// Total supply as the token's `totalSupply()` states it, burn sinks included. While that
+    /// is unknown or zero, the circulating `supply` instead; `null` only while that is zero too.
+    #[schema(value_type = Option<Decimal>, examples("1000000000"))]
+    pub total_supply: Option<Decimal>,
+    /// Fully diluted value: price × `totalSupply`. `null` only while `totalSupply` is `null`,
+    /// or when the product overflows.
+    pub fdv: Option<UiMoney>,
 }
 
 /// A token's market state, without its decimals and supply. A discovery column serves it.
@@ -262,6 +271,11 @@ pub struct UiTokenHolders {
     /// Dev wallet's share of supply.
     #[schema(value_type = Decimal, examples("2.1"))]
     pub dev_pct: Decimal,
+    /// Share of supply that the token's own contract holds. `null` until it is read, for a
+    /// Solana token, and for a share above the supply. The contract is no holder, so `count`
+    /// and `top10Pct` leave it out.
+    #[schema(value_type = Option<Decimal>, examples("80"))]
+    pub token_contract_pct: Option<Decimal>,
     /// Sniper wallets' share of supply.
     #[schema(value_type = Decimal, examples("1.2"))]
     pub sniper_pct: Decimal,
@@ -277,7 +291,7 @@ pub struct UiTokenHolders {
     pub insider_pct: Decimal,
     /// Insider wallet count.
     pub insider_count: u64,
-    /// Phishing wallets' share of supply.
+    /// Share of supply held by wallets a security source labels malicious, rug pullers included, 0-100.
     #[schema(value_type = Decimal, examples("0.1"))]
     pub phishing_pct: Decimal,
     /// Wallets that ever traded this token while carrying a malicious-actor label. The count
@@ -313,7 +327,8 @@ pub struct UiTokenSecurity {
     pub mint_disabled: bool,
     /// Freeze authority present.
     pub transfer_blockable: bool,
-    /// LP permanently unavailable (burnt + locked), 0-100.
+    /// LP permanently unavailable (burnt + locked), 0-100. Metastreams reads LP burn on Solana
+    /// only, so it is `null` on EVM chains.
     #[schema(value_type = Option<Decimal>, examples("100"))]
     pub lp_burnt_pct: Option<Decimal>,
     /// Transfer fee the token's own contract charges, in basis points — `250` is 2.50%.
@@ -341,8 +356,7 @@ pub struct UiTokenSecurity {
     /// Balance of this token a wallet holds to qualify for a payout, in whole tokens.
     #[schema(value_type = Option<Decimal>, examples("10000"))]
     pub dividend_min_holding: Option<Decimal>,
-    /// Share of supply held by wallets scored as rug risks, 0-100.
-    // The token view has no rug column, so this is a floor, not a reading.
+    /// Share of supply held by wallets a security source labels malicious, rug pullers included, 0-100.
     #[schema(value_type = Decimal, examples("2.0"))]
     pub rug_pct: Decimal,
 }
