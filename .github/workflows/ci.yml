@@ -53,6 +53,8 @@ jobs:
         with:
           command: check licenses bans sources
           command-arguments: "--hide-inclusion-graph"
+          # The action's image lacks the toolchain that rust-toolchain.toml pins. This installs it.
+          rust-version: "1.93"
 
   msrv:
     name: MSRV
