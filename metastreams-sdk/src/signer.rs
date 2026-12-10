@@ -273,6 +273,8 @@ mod tests {
         let address = listener.local_addr().expect("an address");
         let server = tokio::spawn(async move {
             let (tcp, _) = listener.accept().await.expect("a client");
+            // The callback's signature is tungstenite's, so its error type is not ours to shrink.
+            #[allow(clippy::result_large_err)]
             let check = |request: &Request, response: Response| {
                 assert_eq!(request.uri().path(), "/v1/signer/stream");
                 let presented = request.headers()["authorization"].to_str().expect("ASCII");
