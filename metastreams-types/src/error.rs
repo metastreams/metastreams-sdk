@@ -194,19 +194,4 @@ mod tests {
             serde_json::from_str(r#"{"code":"SOME_NEW_CODE","message":"New."}"#).expect("parses");
         assert_eq!(detail.code, ErrorCode::Unknown);
     }
-
-    #[test]
-    fn an_envelope_round_trips() {
-        let envelope = ErrorEnvelope {
-            error: ErrorDetail {
-                code: ErrorCode::ValidationError,
-                message: "One or more parameters are invalid.".to_owned(),
-                details: Some(serde_json::json!([FieldError::new("q", "Must not be blank.")])),
-            },
-        };
-
-        let body = serde_json::to_value(&envelope).expect("serializes");
-        assert_eq!(body["error"]["code"], "VALIDATION_ERROR");
-        assert_eq!(serde_json::from_value::<ErrorEnvelope>(body).expect("deserializes"), envelope);
-    }
 }

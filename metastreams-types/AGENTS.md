@@ -32,6 +32,8 @@ Read <https://docs.metastreams.io> before changing anything here — every type 
 | `liquidity.rs` | `UiSpotLiquidity`, one pool liquidity add or remove, its series and its query |
 | `fee_claim.rs` | The launchpad fee claims, their totals per recipient, and both queries |
 | `perps.rs` | The perpetual-futures market reads: funding, open interest, fills and liquidations |
+| `rwa.rs` | The RWA read: its query, its page, each underlying with its tokens and HIP-3 perp markets, and `AssetClass` |
+| `x.rs` | The X read and the `x.posts` channel: `UiXPost` and its parts, the page, `XQuery`, `XAuthor` and `XPostsFilter` |
 | `connect.rs` | `UiStreamConnection`, the direct stream URL and the token `POST /v1/stream/connect` answers |
 | `session.rs` | The session-token mint: its request body, and the token it answers |
 | `filter.rs` | The stream filter language: `TokenFilter`, its inclusive `Range`, and its `exclude` side; `TradeFilter`, `TransferFilter` and `CandleFilter` build on them |

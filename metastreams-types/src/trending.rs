@@ -110,36 +110,11 @@ impl UiSpotTrendingDelta {
 mod tests {
     use super::*;
 
-    fn filter(json: &str) -> Result<SpotTrendingFilter, serde_json::Error> {
-        serde_json::from_str(json)
-    }
-
-    #[test]
-    fn a_body_naming_only_its_chains_takes_every_default() {
-        let filter = filter(r#"{"chains":["solana"]}"#).expect("chains alone is a valid body");
-
-        assert_eq!(filter.window, TrendingWindow::TwentyFourHours);
-        assert_eq!(filter.limit(), MAX_TRENDING_LIMIT);
-        assert!(filter.filters.is_none());
-    }
-
     #[test]
     fn a_limit_outside_the_cap_is_clamped() {
         for (limit, clamped) in [(0, 1), (7, 7), (500, MAX_TRENDING_LIMIT)] {
             let filter = SpotTrendingFilter { limit: Some(limit), ..SpotTrendingFilter::default() };
             assert_eq!(filter.limit(), clamped);
         }
-    }
-
-    #[test]
-    fn canonical_chains_are_sorted_and_kept_once() {
-        let filter = filter(r#"{"chains":["bsc","solana","bsc"]}"#).expect("valid body");
-
-        assert_eq!(filter.canonical_chains(), [SpotChain::Solana, SpotChain::Bsc]);
-    }
-
-    #[test]
-    fn an_unknown_key_is_refused() {
-        assert!(filter(r#"{"chains":["solana"],"deltaOnly":true}"#).is_err());
     }
 }

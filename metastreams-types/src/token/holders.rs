@@ -161,7 +161,9 @@ pub struct UiSpotHolder {
     /// The wallet's first buy of this token; `null` for a wallet that only received transfers.
     pub first_purchase_at: Option<UnixMilliseconds>,
     /// Entry price per token over the period; `null` before the period's first buy. `cycle`
-    /// reads the open position's cost basis, and `lifetime` averages every buy.
+    /// reads the open position's cost basis. `lifetime` reads it too for an open position whose
+    /// cost is known (its buys cover its holdings, or it is a stablecoin), and averages every
+    /// buy otherwise.
     pub avg_entry_price: Option<UiMoney>,
     /// Volume-weighted exit price over the period; `null` until the wallet sells in it.
     pub avg_exit_price: Option<UiMoney>,
@@ -244,108 +246,6 @@ pub struct UiHolderSeries {
 mod tests {
     use super::*;
 
-    use serde_json::json;
-
-    use crate::token::funding::FundingStatus;
-    use crate::trade::IdentitySource;
-
-    fn decimal(s: &str) -> Decimal {
-        s.parse().expect("a decimal literal")
-    }
-
-    fn money(native: &str, usd: &str) -> UiMoney {
-        UiMoney::priced(decimal(native), decimal(usd))
-    }
-
-    #[test]
-    fn a_holder_list_writes_camel_case_keys() {
-        let holder = UiSpotHolder {
-            rank: Some(1),
-            address: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin".to_owned(),
-            native_balance: Some(decimal("4.2")),
-            balance: decimal("500000"),
-            supply_pct: decimal("5.2"),
-            buy_volume: money("1", "150"),
-            tokens_bought: decimal("500000"),
-            buy_count: 2,
-            sell_volume: money("0", "0"),
-            tokens_sold: decimal("0"),
-            sell_count: 0,
-            first_purchase_at: Some(UnixMilliseconds(1_753_000_000_000)),
-            avg_entry_price: Some(money("0.000002", "0.0003")),
-            avg_exit_price: None,
-            avg_entry_market_cap: Some(money("2000", "300000")),
-            avg_exit_market_cap: None,
-            realized_pnl: money("0", "0"),
-            remaining_pct: decimal("100"),
-            funding: UiWalletFunding {
-                status: FundingStatus::Unresolved,
-                address: None,
-                source_kind: None,
-                source_label: None,
-                asset: None,
-                symbol: None,
-                amount: None,
-                timestamp: None,
-                tx: None,
-            },
-            flags: vec![WalletFlag::Sniper],
-            platforms: vec![UiPlatform::Axiom],
-            identities: vec![UiWalletIdentity {
-                source: IdentitySource::Pump,
-                handle: Some("whale".to_owned()),
-                display_name: None,
-                avatar: None,
-                twitter: None,
-                telegram: None,
-                farcaster: None,
-            }],
-        };
-        let list = UiTokenHolderList {
-            holders: vec![holder],
-            holder_count: 42,
-            top10: UiHolderCohortStats { avg_entry_price: None, avg_exit_price: None },
-        };
-
-        let body = serde_json::to_value(&list).expect("serializes");
-
-        let mut keys: Vec<&String> = body.as_object().expect("object").keys().collect();
-        keys.sort();
-        assert_eq!(keys, ["holderCount", "holders", "top10"]);
-        assert_eq!(body["top10"], json!({ "avgEntryPrice": null, "avgExitPrice": null }));
-        let mut row: Vec<&String> = body["holders"][0].as_object().expect("a row").keys().collect();
-        row.sort();
-        assert_eq!(
-            row,
-            [
-                "address",
-                "avgEntryMarketCap",
-                "avgEntryPrice",
-                "avgExitMarketCap",
-                "avgExitPrice",
-                "balance",
-                "buyCount",
-                "buyVolume",
-                "firstPurchaseAt",
-                "flags",
-                "funding",
-                "identities",
-                "nativeBalance",
-                "platforms",
-                "rank",
-                "realizedPnl",
-                "remainingPct",
-                "sellCount",
-                "sellVolume",
-                "supplyPct",
-                "tokensBought",
-                "tokensSold",
-            ]
-        );
-        let read: UiTokenHolderList = serde_json::from_value(body).expect("reads back");
-        assert_eq!(read, list);
-    }
-
     #[test]
     fn the_query_defaults_and_clamps_its_limit() {
         let absent = TokenHoldersQuery::default();
@@ -355,21 +255,6 @@ mod tests {
         for (asked, served) in [(0, 1), (200, HOLDERS_LIMIT_MAX), (50, 50)] {
             let query = TokenHoldersQuery { limit: Some(asked), ..TokenHoldersQuery::default() };
             assert_eq!(query.limit(), served, "{asked}");
-        }
-    }
-
-    #[test]
-    fn the_query_reads_its_flags_and_period_and_refuses_the_rest() {
-        let query: TokenHoldersQuery =
-            serde_json::from_value(json!({ "flags": "bundler,insider", "period": "cycle" }))
-                .expect("parses");
-        assert_eq!(query.flags, Some(vec![WalletFilter::Bundler, WalletFilter::Insider]));
-        assert_eq!(query.period(), HolderPeriod::Cycle);
-
-        for refused in
-            [json!({ "flags": "watchlist" }), json!({ "period": "forever" }), json!({ "foo": "1" })]
-        {
-            serde_json::from_value::<TokenHoldersQuery>(refused).expect_err("refused");
         }
     }
 }

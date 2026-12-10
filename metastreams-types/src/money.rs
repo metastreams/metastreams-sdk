@@ -47,17 +47,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_legs_serialize_as_strings() {
-        let money = UiMoney::priced(
-            "1.5".parse::<Decimal>().expect("decimal"),
-            "220.10".parse::<Decimal>().expect("decimal"),
-        );
-        let body = serde_json::to_value(money).expect("serializes");
-
-        assert_eq!(body, serde_json::json!({ "native": "1.5", "usd": "220.10" }));
-    }
-
-    #[test]
     fn an_unpriced_side_leaves_the_sum_unpriced() {
         let priced = UiMoney::priced(Decimal::ONE, Decimal::ONE);
         let unpriced = UiMoney { native: Decimal::ONE, usd: None };

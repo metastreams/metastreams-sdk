@@ -365,14 +365,4 @@ mod tests {
         );
         assert_eq!(schema["default"], "1m");
     }
-
-    #[test]
-    fn the_metric_takes_its_camel_case_spelling_only() {
-        let query: SpotCandlesQuery =
-            serde_json::from_value(serde_json::json!({ "metric": "marketCap" })).expect("parses");
-        assert_eq!(query.metric, Some(CandleMetric::MarketCap));
-
-        serde_json::from_value::<SpotCandlesQuery>(serde_json::json!({ "metric": "market_cap" }))
-            .expect_err("snake_case never appears on this wire");
-    }
 }

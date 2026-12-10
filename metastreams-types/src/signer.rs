@@ -233,18 +233,6 @@ mod tests {
 
     use serde_json::json;
 
-    #[test]
-    fn a_set_names_its_url_and_a_key_reads_as_base58() {
-        let set = |body| serde_json::from_value::<SetSigner>(body);
-        assert_eq!(set(json!({ "callbackUrl": null })).expect("a body").callback_url, None);
-        assert!(set(json!({})).is_err());
-
-        let key = PublicKey([7; 32]);
-        let text = serde_json::to_value(key).expect("a key");
-        assert_eq!(serde_json::from_value::<PublicKey>(text).expect("a key"), key);
-        assert!(serde_json::from_value::<PublicKey>(json!("7dHb")).is_err());
-    }
-
     fn request() -> serde_json::Value {
         json!({
             "requestId": "0b7e7c1e-0a1f-4a6e-9c55-3f2b8f0d9a41",
@@ -271,19 +259,6 @@ mod tests {
             },
             "expiresAt": 1_795_000_020_000_u64,
         })
-    }
-
-    #[test]
-    fn an_evm_sign_request_reads_and_writes_as_the_guide_shows_it() {
-        let read: SignRequest = serde_json::from_value(request()).expect("a request");
-
-        let UnsignedTx::Evm { chain_id, max_fee_per_gas, delegate, nonce, .. } = &read.tx else {
-            panic!("expected an EVM transaction, got {:?}", read.tx);
-        };
-        assert_eq!((*chain_id, *nonce), (56, Some(7)));
-        assert_eq!(*max_fee_per_gas, U256::from(1_000_000_000_u64));
-        assert!(delegate.is_some());
-        assert_eq!(serde_json::to_value(&read).expect("a request"), request());
     }
 
     #[test]

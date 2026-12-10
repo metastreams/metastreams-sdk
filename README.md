@@ -42,6 +42,8 @@ async fn main() -> metastreams_sdk::Result<()> {
 }
 ```
 
+The `liquidity`, `fee_claim`, `perps`, `rwa` and `x` modules of `metastreams-types` hold the queries and responses of reads that `MetastreamsProvider` has no method for yet.
+
 ## Stream
 
 One socket carries many subscriptions. Each subscription is a `futures::Stream` of `Event`s: an `Update` that matches the filter, or an `Exit` when something the subscription matched leaves it. The stream sends no snapshot, so read the REST view after the subscribe returns.

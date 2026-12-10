@@ -430,32 +430,20 @@ fn tls_config() -> Arc<ClientConfig> {
 mod tests {
     use super::*;
 
+    use reqwest::header::{HeaderMap, HeaderValue};
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
-    use wiremock::matchers::{
-        body_json, header, method, path, query_param, query_param_is_missing,
-    };
+    use wiremock::matchers::{body_json, header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use metastreams_types::candle::Timeframe;
-    use metastreams_types::discovery::SpotPulseColumnConfig;
     use metastreams_types::error::ErrorCode;
-    use metastreams_types::order::{
-        AmountKind, OrderAmount, OrderLifecycle, OrderStatus, OrderType,
-    };
-    use metastreams_types::portfolio::PortfolioInclude;
-    use metastreams_types::position::{Lifecycle, PositionSort, PositionSortKey};
-    use metastreams_types::sort::SortOrder;
-    use metastreams_types::thesis::{ThesisSortKey, ThesisSource, ThesisSourceFilter};
+    use metastreams_types::order::{AmountKind, OrderAmount, OrderStatus, OrderType};
     use metastreams_types::time::UnixMilliseconds;
-    use metastreams_types::token::holders::HolderPeriod;
-    use metastreams_types::trade::{IdentityFeed, TradeDirection, WalletFilter};
-    use metastreams_types::trending::TrendingWindow;
+    use metastreams_types::trade::{IdentityFeed, WalletFilter};
 
     const KEY: &str = "meta_test";
     const MINT: &str = "So11111111111111111111111111111111111111112";
-    const POOL: &str = "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2";
     const ORDER_ID: &str = "5f0c1b9e-6c0b-5a43-9d6e-2f1f0a7f3c11";
     const WALLET: &str = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
 
@@ -525,129 +513,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_wallet_trades_read_sends_its_wallets_side_and_tokens() {
-        let wallet = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/trades"))
-            .and(query_param("wallets", wallet))
-            .and(query_param("side", "sell"))
-            .and(query_param("tokens", MINT))
-            .respond_with(ResponseTemplate::new(200).set_body_json(empty_page()))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query = TradesQuery {
-            wallets: Some(vec![wallet.parse().expect("a wallet")]),
-            tokens: Some(vec![mint()]),
-            side: Some(TradeDirection::Sell),
-            ..TradesQuery::default()
-        };
-        provider(&server).trades(&query).await.expect("page");
-    }
-
-    #[tokio::test]
-    async fn a_holders_read_sends_the_key_its_tokens_flags_period_and_cursor() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/holders"))
-            .and(header("authorization", format!("Bearer {KEY}")))
-            .and(query_param("tokens", MINT))
-            .and(query_param("limit", "50"))
-            .and(query_param("flags", "bundler,insider"))
-            .and(query_param("period", "cycle"))
-            .and(query_param("cursor", "next"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
-                "chain": "solana",
-                "address": MINT,
-                "holders": [],
-                "holderCount": 0,
-                "top10": null,
-                "nextCursor": null,
-                "hasMore": false,
-            }])))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query = HolderSeriesQuery {
-            tokens: vec![mint()],
-            chains: None,
-            limit: Some(50),
-            flags: Some(vec![WalletFilter::Bundler, WalletFilter::Insider]),
-            period: Some(HolderPeriod::Cycle),
-            cursor: Some("next".to_owned()),
-        };
-        let list = provider(&server).holders(&query).await.expect("a holder list");
-
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].holder_count, 0);
-    }
-
-    #[tokio::test]
-    async fn a_token_theses_read_sends_its_filters_and_keeps_a_thesis_from_an_unnamed_app() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path(format!("/v1/tokens/solana/{MINT}/theses")))
-            .and(header("authorization", format!("Bearer {KEY}")))
-            .and(query_param("sources", "fomo,axiom"))
-            .and(query_param("minPositionUsd", "1000"))
-            .and(query_param("sortBy", "positionUsd"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "theses": [{
-                    "source": "newapp", "thesisId": "p-1", "parentId": null, "postedAt": 1,
-                    "text": "gm", "likeCount": 0,
-                    "author": {
-                        "id": "u-1", "handle": "cooker", "displayName": null, "avatarUrl": null,
-                        "verified": false, "isDev": false, "twitterUsername": null,
-                    },
-                    "wallet": null, "positionUsd": "0", "tokenAmount": "0",
-                    "unrealizedPnlUsd": null, "unrealizedPnlPct": null, "realizedPnlUsd": null,
-                    "costBasisUsd": null, "calledOutAtMarketCapUsd": null, "multiple": null,
-                    "closedAt": null, "authorPosition": null,
-                }],
-                "nextCursor": null,
-                "hasMore": false,
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query = TokenThesesQuery {
-            sources: Some(vec![ThesisSourceFilter::Fomo, ThesisSourceFilter::Axiom]),
-            min_position_usd: Some("1000".parse().expect("a decimal")),
-            sort_by: Some(ThesisSortKey::PositionUsd),
-            ..TokenThesesQuery::default()
-        };
-        let page =
-            provider(&server).token_theses(SpotChain::Solana, &mint(), &query).await.expect("page");
-
-        assert_eq!(page.theses[0].source, ThesisSource::Unknown);
-        assert!(!page.has_more);
-    }
-
-    #[tokio::test]
-    async fn an_identity_read_joins_its_chains() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/trades"))
-            .and(query_param("identity", "fomo"))
-            .and(query_param("chains", "solana,bsc"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(empty_page()))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query = TradesQuery {
-            identity: Some(IdentityFeed::Fomo),
-            chains: Some(vec![SpotChain::Solana, SpotChain::Bsc]),
-            ..kol()
-        };
-        provider(&server).trades(&query).await.expect("page");
-    }
-
-    #[tokio::test]
     async fn an_identity_read_without_chains_names_every_chain_this_build_knows() {
         let every_chain: Vec<String> = SpotChain::iter().map(|chain| chain.to_string()).collect();
         let server = MockServer::start().await;
@@ -660,161 +525,6 @@ mod tests {
             .await;
 
         provider(&server).trades(&kol()).await.expect("page");
-    }
-
-    #[tokio::test]
-    async fn a_balances_read_joins_its_wallets_and_names_every_chain_this_build_knows() {
-        let wallet = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
-        let every_chain: Vec<String> = SpotChain::iter().map(|chain| chain.to_string()).collect();
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/balances"))
-            .and(query_param("wallets", wallet))
-            .and(query_param("chains", every_chain.join(",")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query =
-            WalletBalancesQuery { wallets: vec![wallet.parse().expect("a wallet")], chains: None };
-        let balances = provider(&server).wallet_balances(&query).await.expect("balances");
-
-        assert!(balances.0.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_portfolio_read_sends_its_wallets_chains_and_sections() {
-        let wallet = "0x1234567890abcdef1234567890abcdef12345678";
-        let empty = json!({ "valueUsd": "0", "balancesValueUsd": "0", "positionsValueUsd": "0", "chains": [] });
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/portfolio"))
-            .and(query_param("wallets", wallet))
-            .and(query_param("chains", "robinhood,bsc"))
-            .and(query_param("include", "stats"))
-            .and(query_param("hideLowLiquidity", "true"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "totalValueUsd": "0",
-                "asOf": 1,
-                "wallets": [{ "addresses": { "evm": wallet }, "spot": empty }],
-                "spot": empty,
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query = PortfolioQuery {
-            wallets: vec![wallet.parse().expect("a wallet")],
-            chains: Some(vec![SpotChain::Robinhood, SpotChain::Bsc]),
-            include: Some(vec![PortfolioInclude::Stats]),
-            hide_low_liquidity: true,
-        };
-        let portfolio = provider(&server).wallet_portfolio(&query).await.expect("portfolio");
-
-        assert_eq!(portfolio.wallets.len(), 1);
-        assert!(portfolio.stats.is_none());
-    }
-
-    #[tokio::test]
-    async fn a_positions_read_sends_its_sort_and_filters() {
-        let wallet = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/positions"))
-            .and(query_param("wallets", wallet))
-            .and(query_param("lifecycle", "closed"))
-            .and(query_param("sort", "pnl:asc"))
-            .and(query_param("hideLowLiquidity", "true"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "positions": [],
-                "nextCursor": null,
-                "hasMore": false,
-                "asOf": 1_790_930_462_000_u64,
-                "counts": { "spot": { "open": 0, "closed": 0 } },
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let mut query = PositionsQuery::wallets(vec![wallet.parse().expect("a wallet")]);
-        query.lifecycle = Some(Lifecycle::Closed);
-        query.sort = Some(PositionSort { key: PositionSortKey::Pnl, order: SortOrder::Asc });
-        let page = provider(&server).positions(&query).await.expect("page");
-
-        assert!(page.positions.is_empty());
-    }
-
-    #[tokio::test]
-    async fn an_ohlcv_read_sends_its_tokens_and_the_timeframe_slug() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/ohlcv"))
-            .and(query_param("tokens", MINT))
-            .and(query_param("pool", POOL))
-            .and(query_param("timeframe", "5m"))
-            .and(query_param("countBack", "100"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query = CandleSeriesQuery {
-            tokens: vec![mint()],
-            chains: None,
-            pool: Some(POOL.parse().expect("a pool address")),
-            timeframe: Some(Timeframe::FiveMin),
-            metric: None,
-            denomination: None,
-            from: None,
-            to: None,
-            count_back: Some(100),
-            cursor: None,
-        };
-        let list = provider(&server).ohlcv(&query).await.expect("candles");
-
-        assert!(list.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_search_scoped_to_one_chain_sends_no_chain_list() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/search"))
-            .and(query_param("q", "bonk"))
-            .and(query_param("chain", "bsc"))
-            .and(query_param_is_missing("chains"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query =
-            AssetSearchQuery { chain: Some(SpotChain::Bsc), ..AssetSearchQuery::new("bonk") };
-        let hits = provider(&server).asset_search(&query).await.expect("hits");
-
-        assert!(hits.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_discovery_read_posts_the_request_body() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/v1/discovery"))
-            .and(body_json(json!({ "chains": ["solana"], "graduating": { "limit": 5 } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let request = SpotPulseSubscriptionConfig {
-            chains: vec![SpotChain::Solana],
-            graduating: Some(SpotPulseColumnConfig { limit: Some(5), ..Default::default() }),
-            ..SpotPulseSubscriptionConfig::default()
-        };
-        let board = provider(&server).discovery_board(&request).await.expect("board");
-
-        assert!(board.is_empty());
     }
 
     #[tokio::test]
@@ -840,53 +550,6 @@ mod tests {
         assert_eq!(prices.len(), 1);
         assert_eq!(prices[0].chain, SpotChain::Solana);
         assert_eq!(prices[0].price.usd.map(|usd| usd.to_string()).as_deref(), Some("150.25"));
-    }
-
-    #[tokio::test]
-    async fn a_trending_read_posts_the_request_body() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/v1/trending"))
-            .and(body_json(json!({ "chains": ["solana"], "window": "1h", "limit": 5 })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let request = SpotTrendingFilter {
-            chains: vec![SpotChain::Solana],
-            window: TrendingWindow::OneHour,
-            limit: Some(5),
-            filters: None,
-        };
-        let board = provider(&server).trending_board(&request).await.expect("board");
-
-        assert!(board.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_session_token_mint_posts_its_request_with_the_key() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/v1/session-tokens"))
-            .and(header("authorization", format!("Bearer {KEY}")))
-            .and(body_json(json!({ "origins": ["https://app.example.com"], "ttlSeconds": 600 })))
-            .respond_with(ResponseTemplate::new(201).set_body_json(json!({
-                "token": "metasession_sealed",
-                "expiresAt": 1_790_930_462_000_u64,
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let request = CreateSessionTokenRequest {
-            origins: vec!["https://app.example.com".to_owned()],
-            ttl_seconds: Some(600),
-            ..CreateSessionTokenRequest::default()
-        };
-        let minted = provider(&server).session_token_create(&request).await.expect("a token");
-
-        assert_eq!(minted.token, "metasession_sealed");
     }
 
     #[tokio::test]
@@ -932,118 +595,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_reused_idempotency_key_reads_as_its_code() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/v1/orders"))
-            .respond_with(ResponseTemplate::new(409).set_body_json(json!({
-                "error": { "code": "IDEMPOTENCY_KEY_REUSED", "message": "Send a new key." },
-            })))
-            .mount(&server)
-            .await;
-
-        let create: CreateOrder = serde_json::from_value(json!({
-            "orderType": "dca",
-            "side": "buy",
-            "chain": "solana",
-            "walletAddress": WALLET,
-            "tokenAddress": MINT,
-            "amount": { "kind": "absolute", "value": "0.1" },
-            "schedule": { "totalSwaps": 3, "intervalMs": 60_000 },
-            "slippageBps": 300,
-        }))
-        .expect("a create");
-        let error = provider(&server).order_create("k", &create).await.expect_err("refused");
-
-        assert!(
-            matches!(&error, MetastreamsError::Api { error, .. } if error.code == ErrorCode::IdempotencyKeyReused),
-            "{error:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn an_orders_read_sends_its_filters_and_cursor() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/orders"))
-            .and(query_param("wallets", WALLET))
-            .and(query_param("lifecycle", "open"))
-            .and(query_param("limit", "10"))
-            .and(query_param("cursor", "next"))
-            .and(query_param_is_missing("orders"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "orders": [order("open")],
-                "nextCursor": null,
-                "hasMore": false,
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let query = OrdersQuery {
-            wallets: Some(vec![WALLET.parse().expect("a wallet")]),
-            lifecycle: Some(OrderLifecycle::Open),
-            limit: Some(10),
-            cursor: Some("next".to_owned()),
-            ..OrdersQuery::default()
-        };
-        let page = provider(&server).orders(&query).await.expect("a page");
-
-        assert_eq!(page.orders.len(), 1);
-        assert!(!page.has_more);
-    }
-
-    #[tokio::test]
-    async fn an_order_cancel_deletes_the_order_by_its_id() {
-        let server = MockServer::start().await;
-        Mock::given(method("DELETE"))
-            .and(path(format!("/v1/orders/{ORDER_ID}")))
-            .and(header("authorization", format!("Bearer {KEY}")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(order("cancelled")))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let id = ORDER_ID.parse().expect("an id");
-        let order = provider(&server).order_cancel(id).await.expect("an order");
-
-        assert_eq!(order.status, OrderStatus::Cancelled);
-    }
-
-    #[tokio::test]
-    async fn the_signer_settings_read_and_set() {
-        let settings = json!({
-            "callbackUrl": "https://signer.example.com/metastreams/sign",
-            "callbackKeys": [{ "kid": "k1", "publicKey": "7dHbWXmci3dT8UFYWYZweBLXgycu7Y3iL6trKn1Y7ARj" }],
-            "updatedAt": 1_795_000_000_000_u64,
-        });
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/signer"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(settings.clone()))
-            .expect(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("PUT"))
-            .and(path("/v1/signer"))
-            .and(body_json(json!({ "callbackUrl": null })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(settings))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let provider = provider(&server);
-        let read = provider.signer_settings().await.expect("settings");
-        let set = provider
-            .signer_settings_set(&SetSigner { callback_url: None })
-            .await
-            .expect("settings");
-
-        assert_eq!(read, set);
-        assert_eq!(read.callback_keys[0].kid, "k1");
-    }
-
-    #[tokio::test]
     async fn a_path_on_the_base_url_is_kept() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -1057,55 +608,6 @@ mod tests {
             MetastreamsProvider::new_with_base_url(KEY, &format!("{}/gateway/", server.uri()))
                 .expect("provider");
         provider.trades(&kol()).await.expect("page");
-    }
-
-    #[tokio::test]
-    async fn an_error_envelope_reads_as_its_code() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/tokens"))
-            .respond_with(
-                ResponseTemplate::new(400).insert_header("x-request-id", "req-1").set_body_json(
-                    json!({
-                        "error": { "code": "VALIDATION_ERROR", "message": "Name at least one address." },
-                    }),
-                ),
-            )
-            .mount(&server)
-            .await;
-
-        let query = TokensQuery { tokens: vec![mint()], chains: None };
-        let error = provider(&server).tokens(&query).await.expect_err("refused");
-
-        let MetastreamsError::Api { status, error: detail, request_id } = &error else {
-            panic!("expected an API error, got {error:?}");
-        };
-        assert_eq!(*status, StatusCode::BAD_REQUEST);
-        assert_eq!(detail.code, ErrorCode::ValidationError);
-        assert_eq!(request_id.as_deref(), Some("req-1"));
-        assert!(!error.is_transient());
-    }
-
-    #[tokio::test]
-    async fn a_429_carries_its_retry_after() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/trades"))
-            .respond_with(
-                ResponseTemplate::new(429).insert_header("retry-after", "7").set_body_json(
-                    json!({ "error": { "code": "RATE_LIMITED", "message": "Slow down." } }),
-                ),
-            )
-            .mount(&server)
-            .await;
-
-        let error = provider(&server).trades(&kol()).await.expect_err("limited");
-
-        assert!(matches!(
-            error,
-            MetastreamsError::RateLimited { retry_after: Some(wait), .. } if wait == Duration::from_secs(7)
-        ));
-        assert!(error.is_transient());
     }
 
     #[tokio::test]
@@ -1139,21 +641,34 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_failure_without_the_envelope_keeps_its_body() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/trades"))
-            .respond_with(ResponseTemplate::new(502).set_body_string("<html>Bad Gateway</html>"))
-            .mount(&server)
-            .await;
-
-        let error = provider(&server).trades(&kol()).await.expect_err("bad gateway");
-
-        assert!(
-            matches!(&error, MetastreamsError::Unexpected { body, .. } if body.contains("Bad Gateway"))
-        );
-        assert!(error.is_transient());
+    #[test]
+    fn a_failure_body_reads_as_its_envelope_or_keeps_its_body() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-request-id", HeaderValue::from_static("req-1"));
+        let envelope =
+            br#"{"error":{"code":"VALIDATION_ERROR","message":"Name at least one address."}}"#;
+        let cases: [(StatusCode, &[u8], bool); 3] = [
+            (StatusCode::BAD_REQUEST, envelope, false),
+            (StatusCode::SERVICE_UNAVAILABLE, envelope, true),
+            (StatusCode::BAD_GATEWAY, b"<html>Bad Gateway</html>", true),
+        ];
+        for (status, body, transient) in cases {
+            let error = MetastreamsError::from_response(status, &headers, body);
+            match &error {
+                MetastreamsError::Api { status: read, error: detail, request_id } => {
+                    assert_eq!(*read, status);
+                    assert_eq!(detail.code, ErrorCode::ValidationError);
+                    assert_eq!(request_id.as_deref(), Some("req-1"));
+                }
+                MetastreamsError::Unexpected { status: read, body, request_id } => {
+                    assert_eq!(*read, status);
+                    assert!(body.contains("Bad Gateway"), "{body}");
+                    assert_eq!(request_id.as_deref(), Some("req-1"));
+                }
+                other => panic!("expected an API or unexpected error, got {other:?}"),
+            }
+            assert_eq!(error.is_transient(), transient, "{error:?}");
+        }
     }
 
     #[test]

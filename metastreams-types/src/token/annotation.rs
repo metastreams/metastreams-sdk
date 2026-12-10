@@ -25,6 +25,13 @@ pub enum TokenAnnotation {
     AiVault,
     /// The launch pays its tax into a revenue vault.
     TaxVault,
+    /// The token is a tokenized real-world asset (RWA), such as a share of a stock or ETF.
+    Rwa {
+        /// The issuer that mints the token, such as `xStocks` or `Ondo`.
+        issuer: String,
+        /// The asset the token tracks, such as the ticker `NVDA`.
+        underlying: String,
+    },
     /// A kind this build does not name. Read-only: the server never sends it.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -44,6 +51,7 @@ impl TokenAnnotation {
             Self::StockDividend => "stock_dividend",
             Self::AiVault => "ai_vault",
             Self::TaxVault => "tax_vault",
+            Self::Rwa { .. } => "rwa",
             Self::Unknown => "unknown",
         }
     }

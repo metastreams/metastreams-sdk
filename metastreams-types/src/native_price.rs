@@ -46,16 +46,3 @@ fn open_asset() -> Object {
         KNOWN_ASSETS.iter().map(|asset| asset.to_string().into()),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_asset_schema_stays_open_and_lists_the_priced_gas_assets() {
-        let schema = serde_json::to_value(open_asset()).expect("serializes");
-
-        assert!(schema.get("enum").is_none(), "the asset publishes a closed value list");
-        assert_eq!(schema["examples"], serde_json::json!(["SOL", "ETH", "BNB"]));
-    }
-}

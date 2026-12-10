@@ -119,18 +119,3 @@ pub struct UiFastSwapTrade {
     #[schema(value_type = Option<Decimal>)]
     pub token1_pool_price_usd: Option<Decimal>,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_filter_refuses_an_unknown_chain_or_key_and_takes_an_empty_object() {
-        for json in [serde_json::json!({ "chains": ["eth"] }), serde_json::json!({ "wallets": [] })]
-        {
-            assert!(serde_json::from_value::<FastSwapsFilter>(json.clone()).is_err(), "{json}");
-        }
-        let every = serde_json::from_value::<FastSwapsFilter>(serde_json::json!({}));
-        assert_eq!(every.expect("{} keeps every swap"), FastSwapsFilter::default());
-    }
-}

@@ -18,6 +18,9 @@ All notable changes to the two crates in this repository. The format follows [Ke
 - `UiSpotPortfolioChain` gains `native_observed` and `stables_observed`, and `UiWalletDescriptor` gains `identities`, who the wallet is on each chain.
 - New variants of open enums: `BalanceTrigger::AccountClose`; the `WalletFlag` values `Proxima`, `TokenContract` and `Boost`; `IdentitySource::Registry`; ten `TraderSource` values; and the `ErrorCode` values the order paths and other new routes answer, such as `IDEMPOTENCY_KEY_REUSED`, `ORDER_LIMIT_REACHED` and `ORDER_IN_FLIGHT`.
 - `SpotTokenFilters` takes the creator's token counts and the tax filters: `dev_tokens_created`, `dev_tokens_migrated`, `tax_percent`, `exclude_high_sell_tax` and the `tax_to_*_percent` split.
+- `TokenAnnotation::Rwa { issuer, underlying }` marks a tokenized real-world asset, so a `match` on `TokenAnnotation` needs the new arm. `SpotTokenFilters.exclude_annotations` refuses it, because a filter names a kind alone.
+- `SpotSortField::ViewerCount` sorts a discovery column by active viewers, and `SpotTokenFilters.viewer_count` filters on them. A `match` on `SpotSortField` and a `SpotTokenFilters` struct literal need the new arm and field.
+- `UiTokenPool.volume_24h`, a pool's trade volume over the trailing 24 hours, and `UiPositionToken.liquidity`, the token's current liquidity. A struct literal of either needs the new field.
 
 ### Added
 
@@ -29,11 +32,14 @@ All notable changes to the two crates in this repository. The format follows [Ke
 - `UiPlatform::tag` and `UiPlatform::platform_name`.
 - `stream::NEUTRAL_SUBPROTOCOL` and `stream::StreamQuery`.
 - `Uuid` re-exported at the crate root.
+- The `rwa` module: `RwaQuery`, `UiRwaPage` and each `UiRwaUnderlying` with its tokens and HIP-3 perp markets, the types of `GET /v1/rwa`. The SDK has no method for this read yet.
+- The `x` module: `XQuery`, `UiXPosts` and `UiXPost`, the types of `GET /v1/x`, and the `x.posts` channel through `XPostsFilter`. The SDK has no method for `GET /v1/x` yet; `subscribe` opens the channel.
 
 ### Changed
 
 - `metastreams-types` depends on `alloy-primitives` for the EVM fields of a sign request, and re-exports its `Address`, `Bytes` and `U256` from `signer`.
 - A list of malformed wallets or tokens is refused as "a Solana, EVM or Starknet address".
+- A holder's `avg_entry_price` reads the open position's cost basis for the `cycle` period. For `lifetime`, it reads the cost basis of an open position whose cost is known, and averages every buy otherwise.
 
 ## 0.5.0 - 2026-11-23
 

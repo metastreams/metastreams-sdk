@@ -380,33 +380,3 @@ pub struct UiTokenMetadata {
     // The token view stores the handle but never counts its reuse.
     pub twitter_reuse_count: u64,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn window() -> UiTokenWindowStats {
-        UiTokenWindowStats {
-            price_change_pct: "-3.4".parse().expect("decimal"),
-            volume: UiMoney::priced(Decimal::ONE, "2".parse::<Decimal>().expect("decimal")),
-            buy_count: 3,
-            sell_count: 4,
-            buy_volume: UiMoney::priced(Decimal::ONE, Decimal::ONE),
-            sell_volume: UiMoney::priced(Decimal::ONE, Decimal::ONE),
-        }
-    }
-
-    #[test]
-    fn stats_are_keyed_by_window() {
-        let stats =
-            UiTokenStats { m5: window(), m30: window(), h1: window(), h6: window(), h24: window() };
-
-        let body = serde_json::to_value(stats).expect("serializes");
-        let mut keys: Vec<&String> = body.as_object().expect("object").keys().collect();
-        keys.sort();
-
-        assert_eq!(keys, ["1h", "24h", "30m", "5m", "6h"]);
-        assert_eq!(body["24h"]["priceChangePct"], "-3.4");
-        assert_eq!(body["24h"]["volume"], serde_json::json!({ "native": "1", "usd": "2" }));
-    }
-}

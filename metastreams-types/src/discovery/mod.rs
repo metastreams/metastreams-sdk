@@ -114,6 +114,8 @@ pub enum SpotSortField {
     BondingCurveActivity,
     /// Graduation time.
     GraduatedAt,
+    /// Active viewers across Axiom and GMGN.
+    ViewerCount,
 }
 
 /// One of the three discovery columns.

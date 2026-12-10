@@ -32,6 +32,7 @@ use metastreams_sdk::types::token::TokensQuery;
 use metastreams_sdk::types::token::holders::HolderSeriesQuery;
 use metastreams_sdk::types::trade::{IdentityFeed, TradesQuery};
 use metastreams_sdk::types::trending::SpotTrendingFilter;
+use metastreams_sdk::types::x::XPostsFilter;
 use metastreams_sdk::{
     CandleOptions, Event, MetastreamsError, MetastreamsProvider, StreamConnection,
     SubscriptionStream, TrendingWindow,
@@ -301,7 +302,7 @@ async fn every_busy_channel_sends_a_readable_update() {
 
 #[tokio::test]
 #[ignore = "needs METASTREAMS_API_KEY"]
-async fn every_wallet_channel_subscribes_and_reads_cleanly() {
+async fn every_quiet_channel_subscribes_and_reads_cleanly() {
     let provider = provider();
     let Sample { wallet, .. } = sample(&provider).await;
     let stream = connect(&provider).await;
@@ -323,6 +324,10 @@ async fn every_wallet_channel_subscribes_and_reads_cleanly() {
         }
         Err(error) => panic!("spot.orders: {error}"),
     }
+
+    // `x.posts` sends a post only when a tracked account posts, so it may stay quiet.
+    let opened = stream.subscribe(&XPostsFilter::default()).await.expect("x.posts");
+    no_unreadable_frame(opened, quiet).await;
 
     stream.close().await;
 }

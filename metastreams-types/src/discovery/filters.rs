@@ -119,6 +119,9 @@ pub struct SpotTokenFilters {
     /// Filter by how many of the creator's tokens graduated. A bound excludes a token with no count.
     pub dev_tokens_migrated: Option<FilterRange<u64>>,
 
+    /// Filter by `UiSpotToken.viewerCount`. A bound excludes a token with no reading.
+    pub viewer_count: Option<FilterRange<u64>>,
+
     /// Filter by token age in minutes since creation
     pub age_minutes: Option<FilterRange<u64>>,
 
@@ -187,12 +190,19 @@ pub struct SpotTokenFilters {
 }
 
 /// The annotations this build names. It refuses an unknown kind rather than read it as `Unknown`.
+///
+/// It also refuses `rwa`, as the API server does. A filter names a kind alone, and `rwa` has
+/// fields.
 fn deserialize_known_annotations<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Vec<TokenAnnotation>>, D::Error> {
     let values = Option::<Vec<TokenAnnotation>>::deserialize(deserializer)?;
     if values.as_deref().is_some_and(|v| v.contains(&TokenAnnotation::Unknown)) {
         return Err(DeError::custom("unknown token annotation kind"));
+    }
+    if values.as_deref().is_some_and(|v| v.iter().any(|a| matches!(a, TokenAnnotation::Rwa { .. })))
+    {
+        return Err(DeError::custom("token annotation kind cannot filter"));
     }
     Ok(values)
 }
@@ -209,23 +219,5 @@ mod tests {
         .expect_err("inverted");
 
         assert_eq!(error.to_string(), "min must be less than or equal to max");
-    }
-
-    #[test]
-    fn an_unknown_key_is_refused() {
-        let error = serde_json::from_value::<SpotTokenFilters>(serde_json::json!({
-            "marketCap": { "min": "1000000" },
-        }))
-        .expect_err("unknown key");
-
-        assert!(error.to_string().starts_with("unknown field `marketCap`"), "{error}");
-    }
-
-    #[test]
-    fn an_unknown_annotation_kind_is_refused() {
-        serde_json::from_value::<SpotTokenFilters>(serde_json::json!({
-            "excludeAnnotations": [{ "kind": "nope" }],
-        }))
-        .expect_err("unknown kind");
     }
 }

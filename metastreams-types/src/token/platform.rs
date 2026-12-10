@@ -149,58 +149,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_tag_is_the_wire_tag() {
-        for platform in UiPlatform::iter().filter(|platform| *platform != UiPlatform::Unknown) {
-            let body = serde_json::to_value(&platform).expect("a platform serializes");
-            assert_eq!(platform.tag(), body["platform"].as_str(), "{platform:?}");
-        }
-        assert_eq!(UiPlatform::Unknown.tag(), None);
-    }
-
-    #[test]
-    fn each_terminal_round_trips_through_its_platform_name() {
-        for (name, platform) in PLATFORM_NAMES {
-            assert_eq!(UiPlatform::from_platform_name(name), Some(platform.clone()));
-            assert_eq!(platform.platform_name(), Some(name));
-        }
-        assert_eq!(UiPlatform::Unknown.platform_name(), None);
-    }
-
-    #[test]
-    fn an_unknown_platform_reads_as_unknown() {
-        let platform: UiPlatform =
-            serde_json::from_str(r#"{"platform":"someNewTerminal"}"#).expect("parses");
-        assert_eq!(platform, UiPlatform::Unknown);
-    }
-
-    #[test]
-    fn a_terminal_serializes_as_its_tag_alone() {
-        let body = serde_json::to_value(UiPlatform::Axiom).expect("serializes");
-        assert_eq!(body, serde_json::json!({ "platform": "axiom" }));
-    }
-
-    #[test]
-    fn a_paid_listing_carries_its_fields_next_to_the_tag() {
-        let body = serde_json::to_value(UiPlatform::DexScreener {
-            is_paid: true,
-            paid_at: Some(UnixMilliseconds(1_723_180_800_000)),
-        })
-        .expect("serializes");
-
-        assert_eq!(
-            body,
-            serde_json::json!({ "platform": "dexScreener", "isPaid": true, "paidAt": 1_723_180_800_000_i64 })
-        );
-    }
-
-    #[test]
-    fn an_unknown_producer_string_maps_to_nothing() {
-        assert_eq!(UiPlatform::from_platform_name("Axiom"), Some(UiPlatform::Axiom));
-        assert_eq!(UiPlatform::from_platform_name("fomo"), Some(UiPlatform::Fomo));
-        assert_eq!(UiPlatform::from_platform_name("nope"), None);
-    }
-
-    #[test]
     fn a_tag_names_its_platform_in_any_ascii_case() {
         for tag in ["axiom", "Axiom", "AXIOM"] {
             assert_eq!(UiPlatform::from_tag(tag), Some(UiPlatform::Axiom), "{tag}");

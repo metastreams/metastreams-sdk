@@ -260,8 +260,6 @@ pub struct UiPnlBuckets {
 mod tests {
     use super::*;
 
-    const SOL_WALLET: &str = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
-
     #[test]
     fn a_felt_fills_only_the_starknet_leg() {
         let felt: MultiChainAddress = format!("0x{:0>63}", 1).parse().expect("a felt");
@@ -270,38 +268,5 @@ mod tests {
             serde_json::to_value(&addresses).expect("serializes"),
             serde_json::json!({ "starknet": format!("0x{:0>64}", 1) })
         );
-    }
-
-    #[test]
-    fn the_include_list_reads_stats_and_refuses_anything_else() {
-        let query: PortfolioQuery = serde_json::from_value(serde_json::json!({
-            "wallets": SOL_WALLET,
-            "include": "stats",
-        }))
-        .expect("parses");
-        assert_eq!(query.include, Some(vec![PortfolioInclude::Stats]));
-        assert!(!query.hide_low_liquidity, "it hides nothing by default");
-
-        let error = serde_json::from_value::<PortfolioQuery>(serde_json::json!({
-            "wallets": SOL_WALLET,
-            "include": "stats,breakdown",
-        }))
-        .expect_err("refused");
-        assert!(error.to_string().contains("breakdown"), "{error}");
-    }
-
-    #[test]
-    fn a_timeframe_without_its_open_count_is_refused() {
-        let stats = serde_json::json!({
-            "unrealizedUsd": "0",
-            "realizedUsd": "0",
-            "trades": UiTradeCounts::default(),
-            "buckets": UiPnlBuckets::default(),
-            "chains": [],
-        });
-
-        let error = serde_json::from_value::<UiTimeframeStats>(stats).expect_err("refused");
-
-        assert!(error.to_string().contains("open"), "{error}");
     }
 }

@@ -225,3 +225,29 @@ pub(crate) fn closed_error(closed: &watch::Receiver<Option<CloseReason>>) -> Met
     let reason = closed.borrow().clone();
     MetastreamsError::Closed(reason.unwrap_or_else(CloseReason::task_ended))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_close_code_maps_to_its_reason_and_transience() {
+        let failed = |code| {
+            let message = "Gone.".to_owned();
+            CloseReason::Failed(Box::new(ErrorDetail { code, message, details: None }))
+        };
+        let frame = |code: u16| Some(CloseFrame { code: CloseCode::from(code), reason: "".into() });
+        let cases = [
+            (CloseReason::from_frame(frame(4008)), CloseReason::SlowConsumer, true),
+            (CloseReason::from_frame(frame(1008)), CloseReason::KeyRevoked, false),
+            (CloseReason::from_frame(frame(4402)), CloseReason::CreditsExhausted, false),
+            (CloseReason::from_frame(frame(4403)), CloseReason::PlanExcluded, false),
+            (failed(ErrorCode::ServiceUnavailable), failed(ErrorCode::ServiceUnavailable), true),
+            (failed(ErrorCode::NotFound), failed(ErrorCode::NotFound), false),
+        ];
+        for (reason, expected, transient) in cases {
+            assert_eq!(reason, expected);
+            assert_eq!(reason.is_transient(), transient, "{reason:?}");
+        }
+    }
+}

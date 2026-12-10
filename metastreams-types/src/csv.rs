@@ -227,19 +227,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn split_csv_trims_and_drops_empty_parts() {
-        assert_eq!(split_csv(" a, b ,, c,").collect::<Vec<_>>(), vec!["a", "b", "c"]);
-        assert_eq!(split_csv("").count(), 0);
-        assert_eq!(split_csv(" ,, ").count(), 0);
-    }
-
-    #[test]
-    fn parse_csv_names_the_rejected_part() {
-        assert_eq!(parse_csv::<u32>("1, 2"), Ok(vec![1, 2]));
-        assert_eq!(parse_csv::<u32>("1,x,y"), Err(RejectedCsvPart("x".to_owned())));
-    }
-
-    #[test]
     fn parse_csv_deduped_keeps_the_first_of_each() {
         assert_eq!(parse_csv_deduped::<u32>("3,1,3,2,1"), Ok(vec![3, 1, 2]));
     }

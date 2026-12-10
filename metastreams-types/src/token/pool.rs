@@ -17,6 +17,8 @@ pub struct UiTokenPool {
     pub quote: Option<UiPoolQuote>,
     /// Pool liquidity.
     pub liquidity: UiMoney,
+    /// Trade volume over the trailing 24 hours. It is `null` when the pool has no measured volume.
+    pub volume_24h: Option<UiMoney>,
 }
 
 /// The asset a pool quotes its token in.

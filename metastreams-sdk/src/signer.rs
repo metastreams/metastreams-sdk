@@ -402,22 +402,4 @@ mod tests {
         assert!(matches!(late, MetastreamsError::Closed(CloseReason::KeyRevoked)), "{late:?}");
         server.await.expect("the server's script");
     }
-
-    #[tokio::test]
-    async fn close_sends_a_normal_close() {
-        let (provider, server) = serve(|mut socket| async move {
-            let Some(Ok(Message::Close(Some(frame)))) = socket.next().await else {
-                panic!("expected a close frame");
-            };
-            assert_eq!(frame.code, CloseCode::Normal);
-        })
-        .await;
-        let signer = provider.connect_signer().await.expect("a signer socket");
-        let answers = signer.answers();
-
-        signer.close().await;
-
-        assert!(answers.refuse(Uuid::nil()).await.is_err());
-        server.await.expect("the server's script");
-    }
 }

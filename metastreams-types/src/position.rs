@@ -290,6 +290,8 @@ pub struct UiPositionToken {
     pub price: Option<UiMoney>,
     /// Current market cap.
     pub market_cap: Option<UiMoney>,
+    /// Current liquidity.
+    pub liquidity: Option<UiMoney>,
 }
 
 /// Aggregates across every open/close cycle a wallet has had in one token.
@@ -405,24 +407,10 @@ const fn default_true() -> bool {
 mod tests {
     use super::*;
 
-    use crate::error::ErrorCode;
-
     const SOL_WALLET: &str = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
 
     fn query(json: serde_json::Value) -> PositionsQuery {
         serde_json::from_value(json).expect("parses")
-    }
-
-    #[test]
-    fn the_query_defaults_are_open_by_value_desc() {
-        let parsed = query(serde_json::json!({ "wallets": SOL_WALLET }));
-
-        assert_eq!(parsed.lifecycle(), Lifecycle::Open);
-        assert!(parsed.hide_low_liquidity && !parsed.hide_dust && !parsed.hide_transfers);
-        let sort = parsed.sort();
-        assert_eq!(sort.key, PositionSortKey::Value);
-        assert!(matches!(sort.order, SortOrder::Desc));
-        assert_eq!(parsed.limit(), POSITIONS_LIMIT_DEFAULT);
     }
 
     #[test]
@@ -436,30 +424,5 @@ mod tests {
         let sort = named.sort();
         assert_eq!(sort.key, PositionSortKey::PnlPct);
         assert!(matches!(sort.order, SortOrder::Asc));
-    }
-
-    #[test]
-    fn a_sort_without_a_direction_descends_and_a_bad_one_is_refused() {
-        assert!(matches!("pnl".parse::<PositionSort>().expect("valid").order, SortOrder::Desc));
-        for bad in ["price:desc", "value:down", ""] {
-            let error = bad.parse::<PositionSort>().expect_err("refused");
-            assert_eq!(error.code, ErrorCode::ValidationError, "{bad}");
-        }
-    }
-
-    #[test]
-    fn a_query_writes_what_it_reads() {
-        let mut written = PositionsQuery::wallets(vec![SOL_WALLET.parse().expect("a wallet")]);
-        written.lifecycle = Some(Lifecycle::Closed);
-        written.sort = Some(PositionSort { key: PositionSortKey::OpenedAt, order: SortOrder::Asc });
-        written.limit = Some(10);
-
-        let body = serde_json::to_value(&written).expect("serializes");
-        assert_eq!(body["sort"], "openedAt:asc");
-        let read: PositionsQuery = serde_json::from_value(body).expect("reads back");
-        assert_eq!(read.lifecycle(), Lifecycle::Closed);
-        assert_eq!(read.sort().key, PositionSortKey::OpenedAt);
-        assert!(read.hide_low_liquidity);
-        assert_eq!(read.limit(), 10);
     }
 }

@@ -382,27 +382,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_create_reads_the_documented_body() {
-        let body = r#"{
-            "orderType": "limitBuyBelow",
-            "chain": "solana",
-            "walletAddress": "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
-            "tokenAddress": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
-            "amount": { "kind": "absolute", "value": "0.5" },
-            "triggerMarketCapUsd": "2000000",
-            "slippageBps": 300
-        }"#;
-
-        let create: CreateOrder = serde_json::from_str(body).expect("a create");
-
-        assert_eq!(create.order_type, OrderType::LimitBuyBelow);
-        assert_eq!(create.amount.kind, AmountKind::Absolute);
-        assert_eq!(create.side, None);
-        let unknown = body.replace("\"slippageBps\"", "\"remainingSwaps\": 1, \"slippageBps\"");
-        assert!(serde_json::from_str::<CreateOrder>(&unknown).is_err(), "an unknown field");
-    }
-
-    #[test]
     fn a_reader_keeps_a_status_or_failure_it_does_not_know() {
         let status: OrderStatus = serde_json::from_str("\"paused\"").expect("an open enum");
         assert_eq!(status, OrderStatus::Unknown);

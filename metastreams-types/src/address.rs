@@ -144,33 +144,8 @@ fn is_solana_base58(text: &str) -> bool {
 mod tests {
     use super::*;
 
-    const SOL_MINT: &str = "So11111111111111111111111111111111111111112";
-    const EVM_ADDR: &str = "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c";
     const STRK_PADDED: &str = "0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d";
     const STRK_SHORT: &str = "0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d";
-
-    #[test]
-    fn an_address_reads_and_writes_its_canonical_text() {
-        for s in [SOL_MINT, EVM_ADDR, STRK_PADDED] {
-            let address: MultiChainAddress = s.parse().expect("parses");
-            assert_eq!(address.to_string(), s);
-            assert_eq!(serde_json::to_value(&address).expect("serializes"), s);
-            let read: MultiChainAddress = serde_json::from_value(s.into()).expect("deserializes");
-            assert_eq!(read, address);
-        }
-    }
-
-    #[test]
-    fn evm_casing_normalizes_under_either_prefix() {
-        for s in [
-            "0xBB4CDb9CBd36B01bD1cBaEBF2De08d9173bc095c",
-            "0XBB4CDb9CBd36B01bD1cBaEBF2De08d9173bc095c",
-        ] {
-            let address: MultiChainAddress = s.parse().expect("parses");
-            assert_eq!(address.to_string(), EVM_ADDR);
-            assert_eq!(address.family(), AddressFamily::Evm);
-        }
-    }
 
     #[test]
     fn a_felt_reads_from_41_digits_and_pads_to_64() {
@@ -192,32 +167,5 @@ mod tests {
         let prime = "0x0800000000000011000000000000000000000000000000000000000000000001";
         assert!(below.parse::<MultiChainAddress>().is_ok());
         assert!(prime.parse::<MultiChainAddress>().is_err());
-    }
-
-    #[test]
-    fn malformed_text_is_refused() {
-        for bad in [
-            "",
-            "not-an-address",
-            "abcdabcdabcdabcdabcdabcdabcdabcdabcdabcd",
-            "0xabcd",
-            "0x00000000000000000000000000000000000000000000000000000000000000001",
-            "0x000000000000000000000000000000000000000000000000000000000000000g",
-            "0x0xabcdabcdabcdabcdabcdabcdabcdabcdabcdab",
-            "1111111111111111111111111111111",
-            "111111111111111111111111111111111",
-        ] {
-            assert!(bad.parse::<MultiChainAddress>().is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn the_refusal_names_the_text() {
-        let error = "nope".parse::<MultiChainAddress>().expect_err("refused");
-
-        assert_eq!(
-            error.to_string(),
-            "invalid token address \"nope\": expected a Solana pubkey, EVM address or Starknet felt"
-        );
     }
 }

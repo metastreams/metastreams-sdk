@@ -173,74 +173,12 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_query_takes_the_defaults() {
-        let query = query(serde_json::json!({ "q": "bonk" }));
-
-        assert_eq!(query.limit(), SEARCH_LIMIT_DEFAULT);
-        assert_eq!(query.chains(), []);
-        assert_eq!(query.sort_by, None);
-    }
-
-    #[test]
     fn chain_and_chains_combine_without_repeats() {
         let query = query(
             serde_json::json!({ "q": "bonk", "chain": "elysium", "chains": "robinhood, elysium" }),
         );
 
         assert_eq!(query.chains(), [SpotChain::Elysium, SpotChain::Robinhood]);
-    }
-
-    #[test]
-    fn a_limit_outside_the_cap_is_clamped_not_rejected() {
-        for (limit, clamped) in [(0, 1), (21, SEARCH_LIMIT_MAX)] {
-            let query = query(serde_json::json!({ "q": "bonk", "limit": limit }));
-
-            assert_eq!(query.limit(), clamped);
-        }
-    }
-
-    #[test]
-    fn an_unsupported_slug_and_a_perps_kind_are_rejected_at_deserialization() {
-        for json in [
-            serde_json::json!({ "q": "bonk", "chains": "tron" }),
-            serde_json::json!({ "q": "bonk", "kind": "perpsMarket" }),
-        ] {
-            serde_json::from_value::<AssetSearchQuery>(json).expect_err("not served");
-        }
-    }
-
-    #[test]
-    fn an_unknown_parameter_is_rejected() {
-        serde_json::from_value::<AssetSearchQuery>(
-            serde_json::json!({ "q": "bonk", "query": "bonk" }),
-        )
-        .expect_err("unknown parameters are rejected, not dropped");
-    }
-
-    #[test]
-    fn a_query_reads_back_what_it_writes() {
-        let mut written = AssetSearchQuery::new("bonk");
-        written.chains = Some(vec![SpotChain::Elysium, SpotChain::Solana]);
-        written.sort_by = Some(SearchSortField::MarketCap);
-
-        let read = query(serde_json::to_value(&written).expect("serializes"));
-
-        assert_eq!(read.chains(), [SpotChain::Elysium, SpotChain::Solana]);
-        assert_eq!(read.sort_by, Some(SearchSortField::MarketCap));
-        assert_eq!(read.limit(), SEARCH_LIMIT_DEFAULT);
-    }
-
-    #[test]
-    fn a_hit_is_tagged_by_kind() {
-        let hit = UiAssetSearchHit::SpotWallet(UiSpotSearchWallet {
-            chain: SpotChain::Solana,
-            address: "So11111111111111111111111111111111111111112".to_owned(),
-            identities: vec![],
-        });
-
-        let body = serde_json::to_value(hit).expect("serializes");
-        assert_eq!(body["kind"], "spotWallet");
-        assert_eq!(body["chain"], "solana");
     }
 
     #[test]

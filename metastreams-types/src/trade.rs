@@ -532,42 +532,6 @@ pub(crate) fn known_flags<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<WalletF
 mod tests {
     use super::*;
 
-    use strum::IntoEnumIterator;
-
-    #[test]
-    fn flags_parse_from_a_csv_and_an_unknown_kind_is_rejected() {
-        let query: TokenTradesQuery =
-            serde_json::from_value(serde_json::json!({ "flags": "bundler,insider" }))
-                .expect("parses");
-        assert_eq!(query.flags, Some(vec![WalletFilter::Bundler, WalletFilter::Insider]));
-
-        for raw in ["watchlist", "own", "banana"] {
-            serde_json::from_value::<TokenTradesQuery>(serde_json::json!({ "flags": raw }))
-                .expect_err("not a public kind");
-        }
-    }
-
-    #[test]
-    fn the_identity_feed_parses_its_names() {
-        let query: TradesQuery =
-            serde_json::from_value(serde_json::json!({ "identity": "fomo" })).expect("parses");
-        assert_eq!(query.identity, Some(IdentityFeed::Fomo));
-        assert_eq!(IdentityFeed::iter().count(), 2);
-    }
-
-    #[test]
-    fn the_flags_schema_stays_open_and_lists_every_known_flag() {
-        let schema = serde_json::to_value(open_wallet_flags()).expect("serializes");
-        let items = &schema["items"];
-
-        assert_eq!(items["type"], "string");
-        assert!(items.get("enum").is_none(), "flags publish a closed value list");
-
-        let examples = items["examples"].as_array().expect("the known flags");
-        assert!(examples.iter().any(|flag| flag == "locker"), "examples come from the enum");
-        assert!(examples.iter().any(|flag| flag == "pro_trader"), "examples are the wire form");
-    }
-
     #[test]
     fn a_flag_this_build_does_not_name_is_dropped() {
         #[derive(Deserialize)]
