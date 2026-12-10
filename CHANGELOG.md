@@ -2,6 +2,17 @@
 
 All notable changes to the two crates in this repository. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both crates share one version.
 
+## 0.7.0 - 2026-12-10
+
+### Breaking
+
+- `PortfolioInclude::Trading` asks `GET /v1/portfolio` for `include=trading`, so a `match` on `PortfolioInclude` needs the new arm.
+- `UiPortfolioResponse.trading` and `UiWalletDescriptor.trading`, each an `Option<UiPortfolioTrading>` present only under `include=trading`. A struct literal of either needs the new field.
+
+### Added
+
+- `UiPortfolioTrading`: the trades over the trailing day, 7 days and 30 days, each a `UiTradingWindow` with its start, the USD PnL realized inside it, its buy and sell volume, its trade counts, and the tokens traded and in profit.
+
 ## 0.6.0 - 2026-12-10
 
 ### Breaking

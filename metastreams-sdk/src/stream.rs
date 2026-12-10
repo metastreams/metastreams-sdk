@@ -529,6 +529,8 @@ mod tests {
                 tcp.write_all(NOT_FOUND).await.expect("a write");
                 continue;
             }
+            // The callback's signature is tungstenite's, so its error type is not ours to shrink.
+            #[allow(clippy::result_large_err)]
             let check = |request: &Request, response: Response| {
                 assert_eq!(request.uri().path(), "/v1/stream");
                 let presented = request.headers()["authorization"].to_str().expect("ASCII");

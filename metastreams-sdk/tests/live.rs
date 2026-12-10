@@ -19,7 +19,7 @@ use metastreams_sdk::types::fast_swap::FastSwapsFilter;
 use metastreams_sdk::types::filter::{CandleFilter, TokenFilter, TradeFilter, TransferFilter};
 use metastreams_sdk::types::native_price::NativePricesQuery;
 use metastreams_sdk::types::order::OrdersQuery;
-use metastreams_sdk::types::portfolio::PortfolioQuery;
+use metastreams_sdk::types::portfolio::{PortfolioInclude, PortfolioQuery};
 use metastreams_sdk::types::position::PositionsQuery;
 use metastreams_sdk::types::search::AssetSearchQuery;
 use metastreams_sdk::types::session::CreateSessionTokenRequest;
@@ -194,10 +194,12 @@ async fn every_wallet_and_board_read_answers() {
     let query = PortfolioQuery {
         wallets: vec![wallet.clone()],
         chains: None,
-        include: None,
+        include: Some(vec![PortfolioInclude::Stats, PortfolioInclude::Trading]),
         hide_low_liquidity: false,
     };
-    provider.wallet_portfolio(&query).await.expect("portfolio");
+    let portfolio = provider.wallet_portfolio(&query).await.expect("portfolio");
+    assert!(portfolio.stats.is_some(), "no portfolio stats");
+    assert!(portfolio.trading.is_some(), "no portfolio trading");
 
     let query = PositionsQuery::wallets(vec![wallet]);
     provider.positions(&query).await.expect("positions");
