@@ -17,10 +17,12 @@ use metastreams_sdk::types::discovery::{SpotPulseColumnConfig, SpotPulseSubscrip
 use metastreams_sdk::types::error::ErrorCode;
 use metastreams_sdk::types::fast_swap::FastSwapsFilter;
 use metastreams_sdk::types::filter::{CandleFilter, TokenFilter, TradeFilter, TransferFilter};
+use metastreams_sdk::types::launchpad::{LaunchpadPeriod, LaunchpadsQuery};
 use metastreams_sdk::types::native_price::NativePricesQuery;
 use metastreams_sdk::types::order::OrdersQuery;
 use metastreams_sdk::types::portfolio::{PortfolioInclude, PortfolioQuery};
 use metastreams_sdk::types::position::PositionsQuery;
+use metastreams_sdk::types::rwa::RwaQuery;
 use metastreams_sdk::types::search::AssetSearchQuery;
 use metastreams_sdk::types::session::CreateSessionTokenRequest;
 use metastreams_sdk::types::stream::{
@@ -33,6 +35,7 @@ use metastreams_sdk::types::token::holders::HolderSeriesQuery;
 use metastreams_sdk::types::trade::{IdentityFeed, TradeSearch};
 use metastreams_sdk::types::trending::SpotTrendingFilter;
 use metastreams_sdk::types::x::XPostsFilter;
+use metastreams_sdk::types::x::XQuery;
 use metastreams_sdk::{
     CandleOptions, Event, MetastreamsError, MetastreamsProvider, StreamConnection,
     SubscriptionStream, TrendingWindow,
@@ -212,6 +215,16 @@ async fn every_wallet_and_board_read_answers() {
 
     let prices = provider.native_prices(&NativePricesQuery::default()).await.expect("prices");
     assert!(!prices.is_empty(), "no native prices");
+
+    let query = LaunchpadsQuery { chains: None, period: LaunchpadPeriod::OneDay };
+    let launchpads = provider.launchpads(&query).await.expect("launchpads");
+    assert!(!launchpads.launchpads.is_empty(), "no launchpads");
+
+    let rwa = provider.rwa(&RwaQuery { limit: Some(5), ..RwaQuery::default() }).await.expect("rwa");
+    assert!(!rwa.underlyings.is_empty(), "no real-world assets");
+
+    let authors = Some(vec!["elonmusk".parse().expect("a handle")]);
+    provider.x_posts(&XQuery { authors, limit: Some(5), ..XQuery::default() }).await.expect("x");
 
     let column = Some(SpotPulseColumnConfig { limit: Some(5), ..Default::default() });
     let request = SpotPulseSubscriptionConfig {

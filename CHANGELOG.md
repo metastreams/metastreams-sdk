@@ -17,7 +17,8 @@ All notable changes to the two crates in this repository. The format follows [Ke
 
 ### Added
 
-- The `launchpad` module: `LaunchpadsQuery`, `LaunchpadPeriod`, `UiLaunchpads`, `UiLaunchpad` and `UiLaunchpadBar`, the types of `GET /v1/launchpads`, with launches, graduations and USD volume per launchpad. The SDK has no method for this read yet.
+- The `launchpad` module: `LaunchpadsQuery`, `LaunchpadPeriod`, `UiLaunchpads`, `UiLaunchpad` and `UiLaunchpadBar`, the types of `GET /v1/launchpads`, with launches, graduations and USD volume per launchpad.
+- `MetastreamsProvider::launchpads` (`GET /v1/launchpads`), `MetastreamsProvider::rwa` (`GET /v1/rwa`) and `MetastreamsProvider::x_posts` (`GET /v1/x`). Absent `chains` on the first two names every chain this build knows.
 - `UiPortfolioTrading`: the trades over the trailing day, 7 days and 30 days, each a `UiTradingWindow` with its start, the USD PnL realized inside it, its buy and sell volume, its trade counts, and the tokens traded and in profit.
 
 ### Changed

@@ -27,10 +27,12 @@ use metastreams_types::candle::{CandleSeriesQuery, UiCandleSeries};
 use metastreams_types::chain::SpotChain;
 use metastreams_types::connect::UiStreamConnection;
 use metastreams_types::discovery::{SpotPulseSubscriptionConfig, UiSpotPulseUpdate};
+use metastreams_types::launchpad::{LaunchpadsQuery, UiLaunchpads};
 use metastreams_types::native_price::{NativePricesQuery, UiNativePrice};
 use metastreams_types::order::{CreateOrder, Order, OrderList, OrdersQuery};
 use metastreams_types::portfolio::{PortfolioQuery, UiPortfolioResponse};
 use metastreams_types::position::{PositionsQuery, UiSpotPositions};
+use metastreams_types::rwa::{RwaQuery, UiRwaPage};
 use metastreams_types::search::{AssetSearchQuery, UiAssetSearchHit};
 use metastreams_types::session::{CreateSessionTokenRequest, UiSessionToken};
 use metastreams_types::signer::{SetSigner, SignerSettings};
@@ -39,6 +41,7 @@ use metastreams_types::token::holders::{HolderSeriesQuery, UiHolderSeries};
 use metastreams_types::token::{TokensQuery, UiSpotToken};
 use metastreams_types::trade::{TradeSearch, UiSpotTrades};
 use metastreams_types::trending::{SpotTrendingFilter, UiSpotTrendingDelta};
+use metastreams_types::x::{UiXPosts, XQuery};
 
 use crate::constants::{
     BASE_URL, CONNECT_TIMEOUT, DIRECT_CONNECT_TIMEOUT, IDEMPOTENCY_KEY_HEADER, REQUEST_TIMEOUT,
@@ -276,6 +279,26 @@ impl MetastreamsProvider {
             if query.chain.is_some() { query.chains.clone() } else { known_chains(&query.chains) };
         let query = AssetSearchQuery { chains, ..query.clone() };
         self.send(self.client.get(self.url("v1/search")).query(&query)).await
+    }
+
+    /// Launches, graduations and USD volume per launchpad over one window, `GET /v1/launchpads`.
+    #[instrument(skip(self))]
+    pub async fn launchpads(&self, query: &LaunchpadsQuery) -> Result<UiLaunchpads> {
+        let query = LaunchpadsQuery { chains: known_chains(&query.chains), ..query.clone() };
+        self.send(self.client.get(self.url("v1/launchpads")).query(&query)).await
+    }
+
+    /// One page of real-world assets with the tokens and perps markets that track each, `GET /v1/rwa`.
+    #[instrument(skip(self))]
+    pub async fn rwa(&self, query: &RwaQuery) -> Result<UiRwaPage> {
+        let query = RwaQuery { chains: known_chains(&query.chains), ..query.clone() };
+        self.send(self.client.get(self.url("v1/rwa")).query(&query)).await
+    }
+
+    /// One page of the named X accounts' posts, newest first, `GET /v1/x`.
+    #[instrument(skip(self))]
+    pub async fn x_posts(&self, query: &XQuery) -> Result<UiXPosts> {
+        self.send(self.client.get(self.url("v1/x")).query(query)).await
     }
 
     /// The requested discovery columns, each ranked over every requested chain,
