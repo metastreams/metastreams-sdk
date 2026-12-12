@@ -327,7 +327,7 @@ async fn every_quiet_channel_subscribes_and_reads_cleanly() {
     // `spot.orders` needs a trading key, like every order path.
     match stream.subscribe(&SpotOrdersFilter::default()).await {
         Ok(opened) => no_unreadable_frame(opened, quiet).await,
-        Err(MetastreamsError::Api { error, .. }) if error.code == ErrorCode::NotFound => {
+        Err(MetastreamsError::Rejected { error, .. }) if error.code == ErrorCode::NotFound => {
             eprintln!("this key cannot trade; spot.orders is skipped");
         }
         Err(error) => panic!("spot.orders: {error}"),
