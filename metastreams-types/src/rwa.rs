@@ -6,7 +6,8 @@ use strum::{Display, EnumString};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::chain::SpotChain;
-use crate::perps::UiHyperliquidFundingRate;
+use crate::decimal::Decimal;
+use crate::time::UnixMilliseconds;
 use crate::token::UiSpotToken;
 
 /// Underlyings per page when a read names no `limit`.
@@ -19,8 +20,8 @@ pub const RWA_LIMIT_MAX: u32 = 50;
 #[into_params(parameter_in = Query)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RwaQuery {
-    /// Underlyings to read, CSV, 1 to 50, in any letter case. When absent, the read pages through every
-    /// underlying.
+    /// Underlyings to read, CSV, 1 to 50, in any letter case. A name of two classes, such as
+    /// `SUI`, reads both. When absent, the read pages through every underlying.
     #[serde(default, with = "crate::csv", skip_serializing_if = "Option::is_none")]
     #[param(value_type = Option<String>, example = "TSLA,SP500")]
     pub underlyings: Option<Vec<String>>,
@@ -74,7 +75,7 @@ pub enum RwaInclude {
     Perps,
 }
 
-/// The kind of real-world asset an underlying is.
+/// The kind of asset an underlying is.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, Display, EnumString,
 )]
@@ -95,6 +96,13 @@ pub enum AssetClass {
     Rate,
     /// A share of a company that no exchange lists.
     Private,
+    /// A coin that trades against the US dollar or a dollar stablecoin, such as BTC.
+    Crypto,
+    /// A class this build does not name. Read-only: the server never sends it, and a query cannot
+    /// name it.
+    #[serde(other, skip_serializing)]
+    #[strum(disabled)]
+    Unknown,
 }
 
 /// A page of real-world assets (`GET /v1/rwa`).
@@ -110,13 +118,16 @@ pub struct UiRwaPage {
     pub has_more: bool,
 }
 
-/// One real-world asset, with every token and HIP-3 perp market that tracks it.
+/// One underlying, with every token and HIP-3 perp market that tracks it. A coin has neither.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiRwaUnderlying {
-    /// The asset, in upper case. A share's ticker, such as `NVDA`, or a name, such as `SP500`.
+    /// The asset, in upper case. A share's ticker, such as `NVDA`, a coin's, such as `BTC`, or a
+    /// name, such as `SP500`. One name can name two underlyings of different classes, such as
+    /// `SUI`, so the name and `assetClass` together name an underlying.
     pub underlying: String,
     /// The kind of asset.
+    #[schema(schema_with = open_asset_class)]
     pub asset_class: AssetClass,
     /// Each issuer's token on each chain in scope. Empty when `include` leaves out `tokens`.
     pub tokens: Vec<UiRwaToken>,
@@ -136,4 +147,54 @@ pub struct UiRwaToken {
     pub issuer: String,
     /// The token as `GET /v1/tokens` serves it; `null` when no data on it exists yet.
     pub token: Option<UiSpotToken>,
+}
+
+/// What one market's open positions currently pay, or earn, each hour.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UiHyperliquidFundingRate {
+    /// Market id, unique across dexes, such as `xyz:GOLD`.
+    pub market: String,
+    /// Bare ticker of the market. Two dexes can share one ticker.
+    pub coin: String,
+    /// Hourly funding rate so far this hour, in percent.
+    pub funding_rate_pct: Decimal,
+    /// Annualised funding: `fundingRatePct × 24 × 365`.
+    pub annualised_funding_rate_pct: Decimal,
+    /// Always `null`. The source has no predicted rate.
+    pub predicted_funding_pct: Option<Decimal>,
+    /// Start of the next UTC hour.
+    pub next_funding_at: UnixMilliseconds,
+    /// Total size of the open positions in this market.
+    pub open_interest: Decimal,
+    /// Mark price.
+    pub price: Decimal,
+}
+
+/// The published schema of an asset class. It is an open string, because the registry can add a
+/// class.
+pub(crate) fn open_asset_class() -> utoipa::openapi::Object {
+    crate::schema::open_enumeration(
+        "The kind of asset. This is an open enumeration: keep a value you do not recognize.",
+        crate::schema::enum_values::<AssetClass>(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_annotation_reads_a_class_this_build_does_not_name() {
+        use crate::token::annotation::TokenAnnotation;
+
+        let json =
+            r#"{"kind":"rwa","issuer":"Ondo","underlying":"NVDA","assetClass":"tokenized_art"}"#;
+        let annotation: TokenAnnotation = serde_json::from_str(json).expect("an open value");
+        let TokenAnnotation::Rwa { asset_class, .. } = annotation else {
+            panic!("an rwa annotation")
+        };
+        assert_eq!(asset_class, Some(AssetClass::Unknown));
+        assert!("unknown".parse::<AssetClass>().is_err(), "a query cannot name it");
+    }
 }

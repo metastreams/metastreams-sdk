@@ -24,9 +24,9 @@ pub struct PortfolioQuery {
     #[serde(default, with = "crate::csv::chains", skip_serializing_if = "Option::is_none")]
     #[param(value_type = Option<String>, example = "solana,bsc")]
     pub chains: Option<Vec<SpotChain>>,
-    /// Optional sections to compute, CSV; only `stats`. Absent returns none of them.
+    /// Optional sections to compute, CSV of `stats` and `trading`. Absent returns none of them.
     #[serde(default, with = "crate::csv", skip_serializing_if = "Option::is_none")]
-    #[param(value_type = Option<String>, example = "stats")]
+    #[param(value_type = Option<String>, example = "stats,trading")]
     pub include: Option<Vec<PortfolioInclude>>,
     /// Drop open positions whose token liquidity is below the low-liquidity floor, or not known.
     /// A position in a stablecoin that a balance row can hold never drops.
@@ -42,6 +42,8 @@ pub struct PortfolioQuery {
 pub enum PortfolioInclude {
     /// Performance over the standard timeframes.
     Stats,
+    /// Trades and their realized PnL over the trailing day, 7 days and 30 days.
+    Trading,
 }
 
 /// The summed spot holdings of the named wallets.
@@ -54,13 +56,16 @@ pub struct UiPortfolioResponse {
     /// Serve-time snapshot instant.
     pub as_of: UnixMilliseconds,
     /// Each named wallet's share, in request order. The shares sum to the matching total.
-    /// Their `stats` sum to `stats`.
+    /// Their `stats` sum to `stats`. Their `trading` sums to `trading`.
     pub wallets: Vec<UiWalletDescriptor>,
     /// Spot holdings of every named wallet.
     pub spot: UiSpotPortfolio,
     /// Timeframe performance; present only under `include=stats`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats: Option<UiPortfolioStats>,
+    /// Trading windows; present only under `include=trading`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trading: Option<UiPortfolioTrading>,
 }
 
 /// One named wallet and its share of the portfolio.
@@ -74,6 +79,9 @@ pub struct UiWalletDescriptor {
     /// This wallet's timeframe performance; present only under `include=stats`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats: Option<UiPortfolioStats>,
+    /// This wallet's trading windows; present only under `include=trading`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trading: Option<UiPortfolioTrading>,
     /// Who the wallet is, one entry per chain in scope where a source names it, holdings or not.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub identities: Vec<UiWalletChainIdentities>,
@@ -228,7 +236,49 @@ pub struct UiTimeframeChainStats {
     pub realized: UiMoney,
 }
 
-/// Trade counts within a timeframe, over every cycle each position has had.
+/// Under `include=trading`, the trades inside three trailing windows and the PnL realized
+/// inside them. A trade joins a window by its own time, whatever the age of its position. Each
+/// window ends at `asOf`. A window with no trade reads zero.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UiPortfolioTrading {
+    /// The trailing day, from the start of the UTC hour 24 hours ago.
+    pub one_day: UiTradingWindow,
+    /// The trailing 7 days, from midnight UTC 7 days ago.
+    pub seven_days: UiTradingWindow,
+    /// The trailing 30 days, from midnight UTC 30 days ago.
+    pub thirty_days: UiTradingWindow,
+}
+
+/// One window's trades, summed over every chain in scope.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UiTradingWindow {
+    /// First instant of the window.
+    pub from_at: UnixMilliseconds,
+    /// PnL the positions realized inside the window, in USD, whenever they were bought. A sale
+    /// realizes its proceeds less the average cost of the tokens still unsold. A buy never moves
+    /// the figure. A position with no change in the 90 days before the window adds nothing.
+    #[schema(value_type = Decimal, examples("50000"))]
+    pub realized_usd: Decimal,
+    /// Volume of the buys in the window, in USD.
+    #[schema(value_type = Decimal, examples("10000"))]
+    pub buy_volume_usd: Decimal,
+    /// Volume of the sells in the window, in USD.
+    #[schema(value_type = Decimal, examples("60000"))]
+    pub sell_volume_usd: Decimal,
+    /// Trade counts by trade time.
+    pub trades: UiTradeCounts,
+    /// Tokens traded in the window. A token counts once for each wallet and each chain that
+    /// trades it.
+    pub tokens_traded: u64,
+    /// Tokens whose position realized a profit inside the window, counted as `tokensTraded`
+    /// counts.
+    pub tokens_in_profit: u64,
+}
+
+/// Trade counts. In a stats timeframe, they cover every cycle of each position. In a trading
+/// window, they cover the trades inside it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiTradeCounts {

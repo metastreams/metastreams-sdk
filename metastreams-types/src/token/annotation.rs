@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::rwa::AssetClass;
+
 /// A platform-scoped flag on a token, tagged by `kind`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -31,6 +33,10 @@ pub enum TokenAnnotation {
         issuer: String,
         /// The asset the token tracks, such as the ticker `NVDA`.
         underlying: String,
+        /// The kind of asset the underlying is, from the registry `GET /v1/rwa` serves.
+        #[serde(rename = "assetClass", default, skip_serializing_if = "Option::is_none")]
+        #[schema(schema_with = crate::rwa::open_asset_class)]
+        asset_class: Option<AssetClass>,
     },
     /// A kind this build does not name. Read-only: the server never sends it.
     #[serde(other, skip_serializing)]

@@ -17,10 +17,12 @@ use metastreams_sdk::types::discovery::{SpotPulseColumnConfig, SpotPulseSubscrip
 use metastreams_sdk::types::error::ErrorCode;
 use metastreams_sdk::types::fast_swap::FastSwapsFilter;
 use metastreams_sdk::types::filter::{CandleFilter, TokenFilter, TradeFilter, TransferFilter};
+use metastreams_sdk::types::launchpad::{LaunchpadPeriod, LaunchpadsQuery};
 use metastreams_sdk::types::native_price::NativePricesQuery;
 use metastreams_sdk::types::order::OrdersQuery;
-use metastreams_sdk::types::portfolio::PortfolioQuery;
+use metastreams_sdk::types::portfolio::{PortfolioInclude, PortfolioQuery};
 use metastreams_sdk::types::position::PositionsQuery;
+use metastreams_sdk::types::rwa::RwaQuery;
 use metastreams_sdk::types::search::AssetSearchQuery;
 use metastreams_sdk::types::session::CreateSessionTokenRequest;
 use metastreams_sdk::types::stream::{
@@ -30,9 +32,10 @@ use metastreams_sdk::types::stream::{
 use metastreams_sdk::types::thesis::TokenThesesQuery;
 use metastreams_sdk::types::token::TokensQuery;
 use metastreams_sdk::types::token::holders::HolderSeriesQuery;
-use metastreams_sdk::types::trade::{IdentityFeed, TradesQuery};
+use metastreams_sdk::types::trade::{IdentityFeed, TradeSearch};
 use metastreams_sdk::types::trending::SpotTrendingFilter;
 use metastreams_sdk::types::x::XPostsFilter;
+use metastreams_sdk::types::x::XQuery;
 use metastreams_sdk::{
     CandleOptions, Event, MetastreamsError, MetastreamsProvider, StreamConnection,
     SubscriptionStream, TrendingWindow,
@@ -66,13 +69,16 @@ async fn sample(provider: &MetastreamsProvider) -> Sample {
     let board = provider.trending_board(&request).await.expect("trending board");
     let top = board.first().expect("a trending token");
     let token: MultiChainAddress = top.address.to_string().parse().expect("a token address");
-    let query = TradesQuery {
-        tokens: Some(vec![token.clone()]),
-        chains: Some(vec![SpotChain::Solana]),
+    let search = TradeSearch {
+        filter: TradeFilter {
+            tokens: Some(vec![token.clone()]),
+            chains: vec![SpotChain::Solana],
+            ..TradeFilter::default()
+        },
         limit: Some(1),
-        ..TradesQuery::default()
+        ..TradeSearch::default()
     };
-    let trades = provider.trades(&query).await.expect("token trades");
+    let trades = provider.trades(&search).await.expect("token trades");
     let trade = trades.trades.first().expect("a trade on the top trending token");
     let wallet = trade.trader.parse().expect("a trader address");
     Sample { token, wallet }
@@ -141,13 +147,16 @@ async fn every_token_read_answers() {
     let series = provider.ohlcv(&query).await.expect("ohlcv");
     assert!(series.iter().any(|series| !series.candles.is_empty()), "no candles");
 
-    let query = TradesQuery {
-        tokens: Some(vec![token.clone()]),
-        chains: solana.clone(),
+    let search = TradeSearch {
+        filter: TradeFilter {
+            tokens: Some(vec![token.clone()]),
+            chains: vec![chain],
+            ..TradeFilter::default()
+        },
         limit: Some(5),
-        ..TradesQuery::default()
+        ..TradeSearch::default()
     };
-    let trades = provider.trades(&query).await.expect("trades");
+    let trades = provider.trades(&search).await.expect("trades");
     assert!(!trades.trades.is_empty(), "no trades");
 
     let query = HolderSeriesQuery {
@@ -183,9 +192,9 @@ async fn every_wallet_and_board_read_answers() {
     let Sample { wallet, .. } = sample(&provider).await;
 
     for identity in [IdentityFeed::Kol, IdentityFeed::Fomo] {
-        let query =
-            TradesQuery { identity: Some(identity), limit: Some(5), ..TradesQuery::default() };
-        provider.trades(&query).await.expect("identity trades");
+        let filter = TradeFilter { identities: vec![identity], ..TradeFilter::default() };
+        let search = TradeSearch { filter, limit: Some(5), ..TradeSearch::default() };
+        provider.trades(&search).await.expect("identity trades");
     }
 
     let query = WalletBalancesQuery { wallets: vec![wallet.clone()], chains: None };
@@ -194,16 +203,28 @@ async fn every_wallet_and_board_read_answers() {
     let query = PortfolioQuery {
         wallets: vec![wallet.clone()],
         chains: None,
-        include: None,
+        include: Some(vec![PortfolioInclude::Stats, PortfolioInclude::Trading]),
         hide_low_liquidity: false,
     };
-    provider.wallet_portfolio(&query).await.expect("portfolio");
+    let portfolio = provider.wallet_portfolio(&query).await.expect("portfolio");
+    assert!(portfolio.stats.is_some(), "no portfolio stats");
+    assert!(portfolio.trading.is_some(), "no portfolio trading");
 
     let query = PositionsQuery::wallets(vec![wallet]);
     provider.positions(&query).await.expect("positions");
 
     let prices = provider.native_prices(&NativePricesQuery::default()).await.expect("prices");
     assert!(!prices.is_empty(), "no native prices");
+
+    let query = LaunchpadsQuery { chains: None, period: LaunchpadPeriod::OneDay };
+    let launchpads = provider.launchpads(&query).await.expect("launchpads");
+    assert!(!launchpads.launchpads.is_empty(), "no launchpads");
+
+    let rwa = provider.rwa(&RwaQuery { limit: Some(5), ..RwaQuery::default() }).await.expect("rwa");
+    assert!(!rwa.underlyings.is_empty(), "no real-world assets");
+
+    let authors = Some(vec!["elonmusk".parse().expect("a handle")]);
+    provider.x_posts(&XQuery { authors, limit: Some(5), ..XQuery::default() }).await.expect("x");
 
     let column = Some(SpotPulseColumnConfig { limit: Some(5), ..Default::default() });
     let request = SpotPulseSubscriptionConfig {
@@ -319,7 +340,7 @@ async fn every_quiet_channel_subscribes_and_reads_cleanly() {
     // `spot.orders` needs a trading key, like every order path.
     match stream.subscribe(&SpotOrdersFilter::default()).await {
         Ok(opened) => no_unreadable_frame(opened, quiet).await,
-        Err(MetastreamsError::Api { error, .. }) if error.code == ErrorCode::NotFound => {
+        Err(MetastreamsError::Rejected { error, .. }) if error.code == ErrorCode::NotFound => {
             eprintln!("this key cannot trade; spot.orders is skipped");
         }
         Err(error) => panic!("spot.orders: {error}"),

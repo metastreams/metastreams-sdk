@@ -27,18 +27,21 @@ use metastreams_types::candle::{CandleSeriesQuery, UiCandleSeries};
 use metastreams_types::chain::SpotChain;
 use metastreams_types::connect::UiStreamConnection;
 use metastreams_types::discovery::{SpotPulseSubscriptionConfig, UiSpotPulseUpdate};
+use metastreams_types::launchpad::{LaunchpadsQuery, UiLaunchpads};
 use metastreams_types::native_price::{NativePricesQuery, UiNativePrice};
 use metastreams_types::order::{CreateOrder, Order, OrderList, OrdersQuery};
 use metastreams_types::portfolio::{PortfolioQuery, UiPortfolioResponse};
 use metastreams_types::position::{PositionsQuery, UiSpotPositions};
+use metastreams_types::rwa::{RwaQuery, UiRwaPage};
 use metastreams_types::search::{AssetSearchQuery, UiAssetSearchHit};
 use metastreams_types::session::{CreateSessionTokenRequest, UiSessionToken};
 use metastreams_types::signer::{SetSigner, SignerSettings};
 use metastreams_types::thesis::{TokenThesesQuery, UiTokenTheses};
 use metastreams_types::token::holders::{HolderSeriesQuery, UiHolderSeries};
 use metastreams_types::token::{TokensQuery, UiSpotToken};
-use metastreams_types::trade::{TradesQuery, UiSpotTrades};
+use metastreams_types::trade::{TradeSearch, UiSpotTrades};
 use metastreams_types::trending::{SpotTrendingFilter, UiSpotTrendingDelta};
+use metastreams_types::x::{UiXPosts, XQuery};
 
 use crate::constants::{
     BASE_URL, CONNECT_TIMEOUT, DIRECT_CONNECT_TIMEOUT, IDEMPOTENCY_KEY_HEADER, REQUEST_TIMEOUT,
@@ -210,11 +213,15 @@ impl MetastreamsProvider {
         self.send(self.client.get(self.url("v1/ohlcv")).query(&query)).await
     }
 
-    /// One page of trades, newest first: the named tokens', wallets' or identity's, `GET /v1/trades`.
+    /// One page of the trades that a `spot.trades` filter keeps, newest first or ranked.
+    /// It calls `POST /v1/trades`.
     #[instrument(skip(self))]
-    pub async fn trades(&self, query: &TradesQuery) -> Result<UiSpotTrades> {
-        let query = TradesQuery { chains: known_chains(&query.chains), ..query.clone() };
-        self.send(self.client.get(self.url("v1/trades")).query(&query)).await
+    pub async fn trades(&self, search: &TradeSearch) -> Result<UiSpotTrades> {
+        let mut search = search.clone();
+        if search.filter.chains.is_empty() {
+            search.filter.chains = SpotChain::iter().collect();
+        }
+        self.send(self.client.post(self.url("v1/trades")).json(&search)).await
     }
 
     /// Each named token's current holders, largest balance first, `GET /v1/holders`.
@@ -272,6 +279,26 @@ impl MetastreamsProvider {
             if query.chain.is_some() { query.chains.clone() } else { known_chains(&query.chains) };
         let query = AssetSearchQuery { chains, ..query.clone() };
         self.send(self.client.get(self.url("v1/search")).query(&query)).await
+    }
+
+    /// Launches, graduations and USD volume per launchpad over one window, `GET /v1/launchpads`.
+    #[instrument(skip(self))]
+    pub async fn launchpads(&self, query: &LaunchpadsQuery) -> Result<UiLaunchpads> {
+        let query = LaunchpadsQuery { chains: known_chains(&query.chains), ..query.clone() };
+        self.send(self.client.get(self.url("v1/launchpads")).query(&query)).await
+    }
+
+    /// One page of real-world assets with the tokens and perps markets that track each, `GET /v1/rwa`.
+    #[instrument(skip(self))]
+    pub async fn rwa(&self, query: &RwaQuery) -> Result<UiRwaPage> {
+        let query = RwaQuery { chains: known_chains(&query.chains), ..query.clone() };
+        self.send(self.client.get(self.url("v1/rwa")).query(&query)).await
+    }
+
+    /// One page of the named X accounts' posts, newest first, `GET /v1/x`.
+    #[instrument(skip(self))]
+    pub async fn x_posts(&self, query: &XQuery) -> Result<UiXPosts> {
+        self.send(self.client.get(self.url("v1/x")).query(query)).await
     }
 
     /// The requested discovery columns, each ranked over every requested chain,
@@ -438,6 +465,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use metastreams_types::error::ErrorCode;
+    use metastreams_types::filter::TradeFilter;
     use metastreams_types::order::{AmountKind, OrderAmount, OrderStatus, OrderType};
     use metastreams_types::time::UnixMilliseconds;
     use metastreams_types::trade::{IdentityFeed, WalletFilter};
@@ -451,8 +479,9 @@ mod tests {
         MINT.parse().expect("a valid mint")
     }
 
-    fn kol() -> TradesQuery {
-        TradesQuery { identity: Some(IdentityFeed::Kol), ..TradesQuery::default() }
+    fn kol() -> TradeSearch {
+        let filter = TradeFilter { identities: vec![IdentityFeed::Kol], ..TradeFilter::default() };
+        TradeSearch { filter, ..TradeSearch::default() }
     }
 
     fn empty_page() -> serde_json::Value {
@@ -488,25 +517,30 @@ mod tests {
 
     #[tokio::test]
     async fn a_token_trades_read_sends_the_key_its_tokens_and_its_flags() {
+        let every_chain: Vec<String> = SpotChain::iter().map(|chain| chain.to_string()).collect();
         let server = MockServer::start().await;
-        Mock::given(method("GET"))
+        Mock::given(method("POST"))
             .and(path("/v1/trades"))
             .and(header("authorization", format!("Bearer {KEY}")))
-            .and(query_param("tokens", MINT))
-            .and(query_param("limit", "50"))
-            .and(query_param("flags", "bundler,pro_trader"))
+            .and(body_json(json!({
+                "filter": { "chains": every_chain, "tokens": [MINT], "flags": ["bundler", "pro_trader"] },
+                "limit": 50,
+            })))
             .respond_with(ResponseTemplate::new(200).set_body_json(empty_page()))
             .expect(1)
             .mount(&server)
             .await;
 
-        let query = TradesQuery {
-            tokens: Some(vec![mint()]),
+        let search = TradeSearch {
+            filter: TradeFilter {
+                tokens: Some(vec![mint()]),
+                flags: vec![WalletFilter::Bundler, WalletFilter::ProTrader],
+                ..TradeFilter::default()
+            },
             limit: Some(50),
-            flags: Some(vec![WalletFilter::Bundler, WalletFilter::ProTrader]),
-            ..TradesQuery::default()
+            ..TradeSearch::default()
         };
-        let page = provider(&server).trades(&query).await.expect("page");
+        let page = provider(&server).trades(&search).await.expect("page");
 
         assert!(page.trades.is_empty());
         assert!(!page.has_more);
@@ -516,9 +550,9 @@ mod tests {
     async fn an_identity_read_without_chains_names_every_chain_this_build_knows() {
         let every_chain: Vec<String> = SpotChain::iter().map(|chain| chain.to_string()).collect();
         let server = MockServer::start().await;
-        Mock::given(method("GET"))
+        Mock::given(method("POST"))
             .and(path("/v1/trades"))
-            .and(query_param("chains", every_chain.join(",")))
+            .and(body_json(json!({ "filter": { "chains": every_chain, "identities": ["kol"] } })))
             .respond_with(ResponseTemplate::new(200).set_body_json(empty_page()))
             .expect(1)
             .mount(&server)
@@ -597,7 +631,7 @@ mod tests {
     #[tokio::test]
     async fn a_path_on_the_base_url_is_kept() {
         let server = MockServer::start().await;
-        Mock::given(method("GET"))
+        Mock::given(method("POST"))
             .and(path("/gateway/v1/trades"))
             .respond_with(ResponseTemplate::new(200).set_body_json(empty_page()))
             .expect(1)
@@ -630,7 +664,8 @@ mod tests {
         let provider = MetastreamsProvider::new_with_base_url(KEY, &format!("http://{address}"))
             .expect("provider");
 
-        let error = provider.trades(&kol()).await.expect_err("limited");
+        let error =
+            provider.native_prices(&NativePricesQuery::default()).await.expect_err("limited");
 
         assert!(
             matches!(
