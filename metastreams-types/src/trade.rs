@@ -52,7 +52,7 @@ impl TokenTradesQuery {
     }
 }
 
-/// Query for `GET /v1/trades`.
+/// Query for `GET /v1/trades`, which is deprecated: `POST /v1/trades` takes [`TradeSearch`].
 ///
 /// A read names `identity`, or `tokens`, `wallets` or both. `flags` needs `tokens` and no
 /// `wallets`. `side` needs `wallets`.
@@ -474,9 +474,14 @@ pub enum TraderSource {
     UserOp,
     /// The signer of a transaction whose Safe module run paid the input. The Safe only holds the
     /// funds.
+    ///
+    /// Deprecated: a legacy tag. The API no longer emits it, but old trades still carry it, so
+    /// readers still decode it. Never remove it.
     SafeModule,
     /// The wallet whose Calibur batch, signed by its root key, paid the input.
     Calibur,
+    /// The holding contract that the transaction's signer drove. The holder is the trader.
+    DrivenHolder,
 }
 
 /// `limit`, or the default when absent, clamped to `1..=`[`TRADES_LIMIT_MAX`].

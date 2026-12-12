@@ -29,10 +29,8 @@ Read <https://docs.metastreams.io> before changing anything here — every type 
 | `fast_swap.rs` | The `spot.swaps` filter and `UiFastSwap`, one swap decoded before its block is processed, with its trade reading |
 | `order.rs` | The order object, its create body, its query and page, and the swap outcomes |
 | `signer.rs` | The signer settings, the sign request with its unsigned transaction, the signed answer, and the signer socket's frames |
-| `liquidity.rs` | `UiSpotLiquidity`, one pool liquidity add or remove, its series and its query |
-| `fee_claim.rs` | The launchpad fee claims, their totals per recipient, and both queries |
-| `perps.rs` | The perpetual-futures market reads: funding, open interest, fills and liquidations |
-| `rwa.rs` | The RWA read: its query, its page, each underlying with its tokens and HIP-3 perp markets, and `AssetClass` |
+| `launchpad.rs` | The launchpads read: its query and `LaunchpadPeriod`, and each launchpad's launches, graduations and USD volume bars |
+| `rwa.rs` | The RWA read: its query, its page, each underlying with its tokens and HIP-3 perp markets as `UiHyperliquidFundingRate`, and the open `AssetClass` |
 | `x.rs` | The X read and the `x.posts` channel: `UiXPost` and its parts, the page, `XQuery`, `XAuthor` and `XPostsFilter` |
 | `connect.rs` | `UiStreamConnection`, the direct stream URL and the token `POST /v1/stream/connect` answers |
 | `session.rs` | The session-token mint: its request body, and the token it answers |

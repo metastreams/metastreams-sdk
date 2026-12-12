@@ -42,7 +42,7 @@ async fn main() -> metastreams_sdk::Result<()> {
 }
 ```
 
-The `liquidity`, `fee_claim`, `perps`, `rwa` and `x` modules of `metastreams-types` hold the queries and responses of reads that `MetastreamsProvider` has no method for yet.
+The `launchpad`, `rwa` and `x` modules of `metastreams-types` hold the queries and responses of reads that `MetastreamsProvider` has no method for yet.
 
 ## Stream
 

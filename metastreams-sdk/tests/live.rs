@@ -30,7 +30,7 @@ use metastreams_sdk::types::stream::{
 use metastreams_sdk::types::thesis::TokenThesesQuery;
 use metastreams_sdk::types::token::TokensQuery;
 use metastreams_sdk::types::token::holders::HolderSeriesQuery;
-use metastreams_sdk::types::trade::{IdentityFeed, TradesQuery};
+use metastreams_sdk::types::trade::{IdentityFeed, TradeSearch};
 use metastreams_sdk::types::trending::SpotTrendingFilter;
 use metastreams_sdk::types::x::XPostsFilter;
 use metastreams_sdk::{
@@ -66,13 +66,16 @@ async fn sample(provider: &MetastreamsProvider) -> Sample {
     let board = provider.trending_board(&request).await.expect("trending board");
     let top = board.first().expect("a trending token");
     let token: MultiChainAddress = top.address.to_string().parse().expect("a token address");
-    let query = TradesQuery {
-        tokens: Some(vec![token.clone()]),
-        chains: Some(vec![SpotChain::Solana]),
+    let search = TradeSearch {
+        filter: TradeFilter {
+            tokens: Some(vec![token.clone()]),
+            chains: vec![SpotChain::Solana],
+            ..TradeFilter::default()
+        },
         limit: Some(1),
-        ..TradesQuery::default()
+        ..TradeSearch::default()
     };
-    let trades = provider.trades(&query).await.expect("token trades");
+    let trades = provider.trades(&search).await.expect("token trades");
     let trade = trades.trades.first().expect("a trade on the top trending token");
     let wallet = trade.trader.parse().expect("a trader address");
     Sample { token, wallet }
@@ -141,13 +144,16 @@ async fn every_token_read_answers() {
     let series = provider.ohlcv(&query).await.expect("ohlcv");
     assert!(series.iter().any(|series| !series.candles.is_empty()), "no candles");
 
-    let query = TradesQuery {
-        tokens: Some(vec![token.clone()]),
-        chains: solana.clone(),
+    let search = TradeSearch {
+        filter: TradeFilter {
+            tokens: Some(vec![token.clone()]),
+            chains: vec![chain],
+            ..TradeFilter::default()
+        },
         limit: Some(5),
-        ..TradesQuery::default()
+        ..TradeSearch::default()
     };
-    let trades = provider.trades(&query).await.expect("trades");
+    let trades = provider.trades(&search).await.expect("trades");
     assert!(!trades.trades.is_empty(), "no trades");
 
     let query = HolderSeriesQuery {
@@ -183,9 +189,9 @@ async fn every_wallet_and_board_read_answers() {
     let Sample { wallet, .. } = sample(&provider).await;
 
     for identity in [IdentityFeed::Kol, IdentityFeed::Fomo] {
-        let query =
-            TradesQuery { identity: Some(identity), limit: Some(5), ..TradesQuery::default() };
-        provider.trades(&query).await.expect("identity trades");
+        let filter = TradeFilter { identities: vec![identity], ..TradeFilter::default() };
+        let search = TradeSearch { filter, limit: Some(5), ..TradeSearch::default() };
+        provider.trades(&search).await.expect("identity trades");
     }
 
     let query = WalletBalancesQuery { wallets: vec![wallet.clone()], chains: None };

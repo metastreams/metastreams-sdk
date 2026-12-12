@@ -12,7 +12,7 @@ use crate::error::{ErrorDetail, FieldError};
 use crate::token::annotation::TokenAnnotation;
 use crate::token::funding::FundingSourceKind;
 use crate::token::graduation::GraduationStage;
-use crate::trade::{TradeDirection, TraderSource, WalletFilter};
+use crate::trade::{IdentityFeed, TradeDirection, TraderSource, WalletFilter};
 
 /// An inclusive `{min, max}` bound. An absent end leaves that side open.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, ToSchema)]
@@ -574,12 +574,17 @@ pub struct TradeFilter {
     /// Trading terminals the trade routed through.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub platforms: Vec<String>,
-    /// Trader classifications to keep.
+    /// Trader classifications to keep. `fomo` also keeps trades routed through the fomo.family
+    /// terminal.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flags: Vec<WalletFilter>,
     /// What named the trader of an EVM trade. A Solana trade has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trader_sources: Vec<TraderSource>,
+    /// Notable-wallet feeds to keep. A trade matches when its trader is in any listed feed:
+    /// `kol` for curated KOL wallets, `fomo` for wallets with a fomo.family identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identities: Vec<IdentityFeed>,
 
     /// Buy or sell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -672,7 +677,7 @@ impl TradeFilter {
 
     /// Each list key but the address lists, which the key's address budget bounds, with its
     /// length.
-    fn list_lens(&self) -> [(&'static str, usize); 7] {
+    fn list_lens(&self) -> [(&'static str, usize); 8] {
         [
             ("chains", self.chains.len()),
             ("dexes", self.dexes.len()),
@@ -681,6 +686,7 @@ impl TradeFilter {
             ("platforms", self.platforms.len()),
             ("flags", self.flags.len()),
             ("traderSources", self.trader_sources.len()),
+            ("identities", self.identities.len()),
         ]
     }
 }
@@ -692,7 +698,8 @@ pub struct TradeExclude {
     /// Trader wallets to drop.
     #[serde(default, deserialize_with = "exclude_wallets", skip_serializing_if = "Vec::is_empty")]
     pub wallets: Vec<MultiChainAddress>,
-    /// Trader classifications to drop.
+    /// Trader classifications to drop. `fomo` also drops trades routed through the fomo.family
+    /// terminal.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flags: Vec<WalletFilter>,
     /// Trading terminals to drop.

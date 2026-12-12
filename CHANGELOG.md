@@ -2,16 +2,28 @@
 
 All notable changes to the two crates in this repository. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both crates share one version.
 
-## 0.7.0 - 2026-12-10
+## 0.7.0 - 2026-12-12
 
 ### Breaking
 
+- `MetastreamsProvider::trades` takes a `TradeSearch` and calls `POST /v1/trades`: the trades a `spot.trades` filter keeps, newest first or ranked by `sort_by`. Its `filter.chains` names every chain this build knows when empty. `TradesQuery` remains, but `GET /v1/trades` is deprecated.
+- `TradeFilter.identities` keeps the trades of the listed notable-wallet feeds (`kol`, `fomo`), so a struct literal of `TradeFilter` needs the new field. It replaces `TradesQuery.identity` for an identity feed.
+- The `liquidity`, `fee_claim` and `perps` modules of `metastreams-types` are gone, with the reads they described. `UiHyperliquidFundingRate`, an RWA underlying's HIP-3 perp market, now lives in `rwa`.
+- `AssetClass::Crypto`, a coin that trades against the US dollar, such as `BTC`, and `AssetClass::Unknown`, which reads a class this build does not name. A `match` on `AssetClass` needs the new arms. An underlying's name can now name two underlyings of different classes, such as `SUI`, so the name and `asset_class` together identify one.
+- `TokenAnnotation::Rwa` gains `asset_class`, the kind of asset the underlying is, so a pattern or literal naming every field needs it.
+- `TraderSource::DrivenHolder`: the holding contract the transaction's signer drove is the trader. A `match` on `TraderSource` needs the new arm.
 - `PortfolioInclude::Trading` asks `GET /v1/portfolio` for `include=trading`, so a `match` on `PortfolioInclude` needs the new arm.
 - `UiPortfolioResponse.trading` and `UiWalletDescriptor.trading`, each an `Option<UiPortfolioTrading>` present only under `include=trading`. A struct literal of either needs the new field.
 
 ### Added
 
+- The `launchpad` module: `LaunchpadsQuery`, `LaunchpadPeriod`, `UiLaunchpads`, `UiLaunchpad` and `UiLaunchpadBar`, the types of `GET /v1/launchpads`, with launches, graduations and USD volume per launchpad. The SDK has no method for this read yet.
 - `UiPortfolioTrading`: the trades over the trailing day, 7 days and 30 days, each a `UiTradingWindow` with its start, the USD PnL realized inside it, its buy and sell volume, its trade counts, and the tokens traded and in profit.
+
+### Changed
+
+- The `fomo` trader classification in `flags` also keeps, or in `exclude.flags` also drops, the trades routed through the fomo.family terminal.
+- `TraderSource::SafeModule` is deprecated. The API no longer emits it, but old trades still carry it.
 
 ## 0.6.0 - 2026-12-10
 
