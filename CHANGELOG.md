@@ -2,6 +2,31 @@
 
 All notable changes to the two crates in this repository. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both crates share one version.
 
+## 0.8.0 - 2026-12-15
+
+### Breaking
+
+- `SpotChain::Arc` (`arc`, gas token USDC) and `SpotChain::HyperEvm` (`hyper_evm`, gas token HYPE), both in the EVM address family. A `match` on `SpotChain` needs the new arms.
+- `OrderType::CrossChainSwap` and `FailureKind::ReleaseRefused`. A `match` on either enum needs the new arm.
+- `CreateOrder.cross_chain`, the destination of a `crossChainSwap`, and `Order.cross_chain`, its destination side and `settlement`. A struct literal of either needs the new field.
+- `OrderSwap.leg`, a `SwapLeg` (`swap`, `deposit`, `release` or `refund`), and `OrderSwap.chain`, the chain the swap ran on. A struct literal of `OrderSwap` needs both.
+- `SignerSettings.treasuries`, the `ListedTreasury` list a cross-chain deposit pays. A struct literal of `SignerSettings` needs the new field.
+- `SignRequest.purpose`, `treasury_address`, `treasury_asset_address` and `cross_chain`, set only on a cross-chain deposit. A struct literal of `SignRequest` needs the new fields.
+- `ErrorCode` gains `NoRoute`, `OrderTooSmall`, `OrderOverLimit`, `MinOutUnreachable`, `CrossChainUnsupported`, `CrossChainUnavailable`, `TreasuryInsufficient`, `WalletsAlreadySetUp` and `WalletsNotSetUp`. A `match` on `ErrorCode` needs the new arms.
+- `AssetClass::FundShare` and `AssetClass::VaultShare`. A `match` on `AssetClass` needs the new arms.
+
+### Added
+
+- `MetastreamsProvider::order_quote` (`POST /v1/orders/quote`) prices a `crossChainSwap` create body and places nothing. It answers a `CrossChainQuote` with its `QuotedDeposit` and `QuotedRelease`.
+- The `order` types `CrossChainInput`, `CrossChain`, `Settlement`, `SwapLeg`, `CrossChainQuote`, `QuotedDeposit` and `QuotedRelease`, and the `signer` types `ListedTreasury`, `SignPurpose` and `DepositDestination`.
+- `UiChain`, one chain of `GET /v1/chains` with its display name, EVM chain id and gas token ticker.
+- `trade::trades_limit` is public: the page size a `limit` reads as, clamped to the allowed range.
+
+### Changed
+
+- `TradeSearch` with `filter.tokens` and an `asc` `timestamp` order reads oldest first, from the tokens' first trade, and pages forward. `UiSpotTrades` lists its trades in the order the read asks for.
+- `order_cancel` on a `crossChainSwap` whose deposit started answers `ORDER_IN_FLIGHT`, and the cancel does not hold: the order runs its legs to their end.
+
 ## 0.7.0 - 2026-12-12
 
 ### Breaking

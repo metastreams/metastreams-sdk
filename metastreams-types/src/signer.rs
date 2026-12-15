@@ -21,6 +21,8 @@ pub struct SignerSettings {
     pub callback_url: Option<String>,
     /// The keys whose signatures a callback request may carry.
     pub callback_keys: Vec<CallbackKey>,
+    /// Each treasury that Metastreams pays deposits into. Every organization reads the same list.
+    pub treasuries: Vec<ListedTreasury>,
     /// When `callbackUrl` last changed.
     pub updated_at: Option<UnixMilliseconds>,
 }
@@ -33,6 +35,20 @@ pub struct CallbackKey {
     pub kid: String,
     /// The public key.
     pub public_key: PublicKey,
+}
+
+/// One treasury of the treasury list the signer settings serve.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedTreasury {
+    /// The chain the treasury is on.
+    pub chain: SpotChain,
+    /// The treasury's address on the chain.
+    pub address: MultiChainAddress,
+    /// The treasury asset: the one token the treasury takes and pays.
+    pub asset_address: MultiChainAddress,
+    /// When deposits into the treasury start.
+    pub active_at: UnixMilliseconds,
 }
 
 /// A 32-byte Ed25519 public key, in base58 on the wire, as a Solana address is.
@@ -83,18 +99,57 @@ pub struct SignRequest {
     pub chain: SpotChain,
     /// The wallet that must sign.
     pub wallet_address: MultiChainAddress,
+    /// What the transaction does. Absent on a spot swap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<SignPurpose>,
     /// The order's token.
     pub token_address: MultiChainAddress,
     /// Whether the swap buys or sells the token.
     pub side: OrderSide,
     /// What the swap trades, in whole units: native coin on a buy, token on a sell.
     pub amount_in: Decimal,
-    /// The least the swap accepts, in whole units of the other asset.
+    /// The least the swap accepts, in whole units of the other asset. On a deposit, the least the
+    /// treasury receives.
     pub min_out: Decimal,
+    /// Only on a deposit: the treasury the transaction pays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub treasury_address: Option<MultiChainAddress>,
+    /// Only on a deposit: the asset the treasury receives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub treasury_asset_address: Option<MultiChainAddress>,
+    /// Only on a deposit: the order's destination.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_chain: Option<DepositDestination>,
     /// The unsigned transaction.
     pub tx: UnsignedTx,
     /// When the request closes.
     pub expires_at: UnixMilliseconds,
+}
+
+/// What a sign request's transaction does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SignPurpose {
+    /// The wallet pays a Metastreams treasury the deposit of a cross-chain swap.
+    CrossChainDeposit,
+    /// A purpose this build does not name. A signer refuses its request. Read-only: the server
+    /// never sends it.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// The destination of the cross-chain swap a deposit starts, as its sign request names it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DepositDestination {
+    /// The chain the recipient receives on.
+    pub destination_chain: SpotChain,
+    /// The token the recipient receives.
+    pub destination_token_address: MultiChainAddress,
+    /// The wallet that receives the token.
+    pub recipient_address: MultiChainAddress,
+    /// The least of the token the release accepts, in whole units.
+    pub min_out: Decimal,
 }
 
 /// The unsigned transaction of a sign request.
@@ -262,6 +317,42 @@ mod tests {
     }
 
     #[test]
+    fn a_spot_request_names_no_deposit_field_and_a_deposit_reads_as_the_guide_shows_it() {
+        let spot: SignRequest = serde_json::from_value(request()).expect("a spot request");
+        assert_eq!(spot.purpose, None);
+        assert_eq!(serde_json::to_value(&spot).expect("a request"), request());
+
+        let mut deposit = request();
+        let fields = deposit.as_object_mut().expect("an object");
+        fields.insert("purpose".into(), json!("crossChainDeposit"));
+        fields.insert("minOut".into(), json!("99.2"));
+        fields
+            .insert("treasuryAddress".into(), json!("0x7a3c4b0e1d7a3c5e8b6f0a1d2c3e4f5a6b7c8d9e"));
+        fields.insert(
+            "treasuryAssetAddress".into(),
+            json!("0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d"),
+        );
+        fields.insert(
+            "crossChain".into(),
+            json!({
+                "destinationChain": "solana",
+                "destinationTokenAddress": "So11111111111111111111111111111111111111112",
+                "recipientAddress": "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
+                "minOut": "0.6248",
+            }),
+        );
+        let read: SignRequest = serde_json::from_value(deposit.clone()).expect("a deposit");
+        assert_eq!(read.purpose, Some(SignPurpose::CrossChainDeposit));
+        let destination = read.cross_chain.as_ref().expect("a destination");
+        assert_eq!(destination.destination_chain, SpotChain::Solana);
+        assert_eq!(serde_json::to_value(&read).expect("a request"), deposit);
+
+        deposit["purpose"] = json!("withdrawal");
+        let unknown: SignRequest = serde_json::from_value(deposit).expect("an open enumeration");
+        assert_eq!(unknown.purpose, Some(SignPurpose::Unknown));
+    }
+
+    #[test]
     fn the_socket_frames_read_and_write_as_the_guide_shows_them() {
         let id: Uuid = "0b7e7c1e-0a1f-4a6e-9c55-3f2b8f0d9a41".parse().expect("an id");
         let sign = SignerClientMessage::Sign {
@@ -293,5 +384,23 @@ mod tests {
         ));
         assert_eq!(read(json!({ "type": "pong" })), SignerServerMessage::Pong);
         assert_eq!(read(json!({ "type": "notice", "text": "hi" })), SignerServerMessage::Unknown);
+    }
+
+    #[test]
+    fn the_treasury_list_reads_as_the_guide_shows_it() {
+        // The treasury list example of the signer guide at <https://docs.metastreams.io>.
+        let listed = json!([{
+            "chain": "bsc",
+            "address": "0x7a3c000000000000000000000000000000000001",
+            "assetAddress": "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
+            "activeAt": 1_795_600_000_000_u64,
+        }]);
+
+        let treasuries: Vec<ListedTreasury> =
+            serde_json::from_value(listed.clone()).expect("the list reads");
+
+        assert_eq!(treasuries[0].chain, SpotChain::Bsc);
+        assert_eq!(treasuries[0].active_at, UnixMilliseconds(1_795_600_000_000));
+        assert_eq!(serde_json::to_value(&treasuries).expect("the list writes"), listed);
     }
 }

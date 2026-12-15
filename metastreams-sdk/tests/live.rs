@@ -19,7 +19,9 @@ use metastreams_sdk::types::fast_swap::FastSwapsFilter;
 use metastreams_sdk::types::filter::{CandleFilter, TokenFilter, TradeFilter, TransferFilter};
 use metastreams_sdk::types::launchpad::{LaunchpadPeriod, LaunchpadsQuery};
 use metastreams_sdk::types::native_price::NativePricesQuery;
-use metastreams_sdk::types::order::OrdersQuery;
+use metastreams_sdk::types::order::{
+    AmountKind, CreateOrder, CrossChainInput, OrderAmount, OrderType, OrdersQuery,
+};
 use metastreams_sdk::types::portfolio::{PortfolioInclude, PortfolioQuery};
 use metastreams_sdk::types::position::PositionsQuery;
 use metastreams_sdk::types::rwa::RwaQuery;
@@ -259,11 +261,61 @@ async fn every_wallet_and_board_read_answers() {
     match provider.orders(&OrdersQuery { limit: Some(5), ..OrdersQuery::default() }).await {
         Ok(_) => {
             provider.signer_settings().await.expect("signer settings");
+            cross_chain_quote(&provider).await;
         }
         Err(MetastreamsError::Api { error, .. }) if error.code == ErrorCode::NotFound => {
             eprintln!("this key cannot trade; the order and signer reads are skipped");
         }
         Err(error) => panic!("orders: {error}"),
+    }
+}
+
+/// Quotes a BSC to Solana swap, which places nothing. A deployment whose treasuries cannot serve
+/// it answers one of the cross-chain codes.
+async fn cross_chain_quote(provider: &MetastreamsProvider) {
+    let address = |text: &str| text.parse::<MultiChainAddress>().expect("an address");
+    let request = CreateOrder {
+        order_type: OrderType::CrossChainSwap,
+        side: None,
+        chain: SpotChain::Bsc,
+        wallet_address: address("0x9f2c4b0e1d7a3c5e8b6f0a1d2c3e4f5a6b7c8d9e"),
+        token_address: address("0x55d398326f99059ff775485246999027b3197955"),
+        amount: OrderAmount { kind: AmountKind::Tokens, value: "100".parse().expect("a decimal") },
+        trigger_market_cap_usd: None,
+        schedule: None,
+        slippage_bps: 100,
+        target_price_native: None,
+        priority_fee_native: None,
+        validator_tip_native: None,
+        expires_at: None,
+        cross_chain: Some(CrossChainInput {
+            destination_chain: SpotChain::Solana,
+            destination_token_address: address("So11111111111111111111111111111111111111112"),
+            recipient_address: address("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"),
+            min_out: None,
+        }),
+    };
+    match provider.order_quote(&request).await {
+        Ok(quote) => {
+            assert_eq!(
+                (quote.deposit.chain, quote.release.chain),
+                (SpotChain::Bsc, SpotChain::Solana)
+            );
+        }
+        Err(MetastreamsError::Api { error, .. })
+            if matches!(
+                error.code,
+                ErrorCode::NoRoute
+                    | ErrorCode::OrderTooSmall
+                    | ErrorCode::OrderOverLimit
+                    | ErrorCode::CrossChainUnsupported
+                    | ErrorCode::CrossChainUnavailable
+                    | ErrorCode::TreasuryInsufficient
+            ) =>
+        {
+            eprintln!("the quote is refused with {:?}", error.code);
+        }
+        Err(error) => panic!("order quote: {error}"),
     }
 }
 

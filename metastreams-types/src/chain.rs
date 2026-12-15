@@ -43,6 +43,12 @@ pub enum SpotChain {
     Base,
     /// Starknet mainnet. Native gas token is STRK.
     Starknet,
+    /// Arc mainnet (Circle's EVM L1). Native gas token is USDC.
+    Arc,
+    /// HyperEVM mainnet (EVM L1). Native gas token is HYPE.
+    #[serde(rename = "hyper_evm")]
+    #[strum(serialize = "hyper_evm")]
+    HyperEvm,
 }
 
 impl SpotChain {
@@ -51,12 +57,30 @@ impl SpotChain {
     pub fn address_family(&self) -> AddressFamily {
         match self {
             Self::Solana => AddressFamily::Solana,
-            Self::Bsc | Self::Robinhood | Self::Elysium | Self::Ethereum | Self::Base => {
-                AddressFamily::Evm
-            }
+            Self::Bsc
+            | Self::Robinhood
+            | Self::Elysium
+            | Self::Ethereum
+            | Self::Base
+            | Self::Arc
+            | Self::HyperEvm => AddressFamily::Evm,
             Self::Starknet => AddressFamily::Starknet,
         }
     }
+}
+
+/// One chain Metastreams serves, from `GET /v1/chains`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UiChain {
+    /// The chain's slug, as every `chain` and `chains` parameter takes it.
+    pub chain: SpotChain,
+    /// The chain's name for user-facing copy.
+    pub display_name: String,
+    /// The chain's `eth_chainId`. `null` on a chain outside the EVM.
+    pub evm_chain_id: Option<u64>,
+    /// The ticker of the chain's gas token.
+    pub native_symbol: String,
 }
 
 /// The address scheme a chain's wallets and tokens share.

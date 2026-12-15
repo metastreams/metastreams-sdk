@@ -26,6 +26,8 @@ pub enum OrderType {
     StopLoss,
     /// Swaps on a schedule.
     Dca,
+    /// Sells a token on one chain, and pays another token to a recipient on another chain.
+    CrossChainSwap,
     /// A type this build does not name. Read-only: the server never sends it.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -130,6 +132,28 @@ pub struct CreateOrder {
     /// When an order that is still open closes as expired. Absent means it never expires.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<UnixMilliseconds>,
+    /// The destination of a `crossChainSwap`. Every other type takes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_chain: Option<CrossChainInput>,
+}
+
+/// The destination of a `crossChainSwap`, as a create names it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CrossChainInput {
+    /// The chain the recipient receives on. It is not the order's `chain`.
+    pub destination_chain: SpotChain,
+    /// The token the recipient receives.
+    #[schema(value_type = String)]
+    pub destination_token_address: MultiChainAddress,
+    /// The wallet that receives the token.
+    #[schema(value_type = String)]
+    pub recipient_address: MultiChainAddress,
+    /// The least of the token the recipient accepts, in whole units. Absent: the quote's
+    /// `estimatedOut` less `slippageBps`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    pub min_out: Option<Decimal>,
 }
 
 /// An order's status.
@@ -179,6 +203,8 @@ pub enum FailureKind {
     Reverted,
     /// The transaction was sent and did not confirm in time.
     Unconfirmed,
+    /// A treasury limit stopped a release.
+    ReleaseRefused,
     /// Metastreams failed before it sent the swap.
     Internal,
     /// A kind this build does not name. Read-only: the server never sends it.
@@ -215,6 +241,23 @@ pub struct SwapFailure {
     pub message: String,
 }
 
+/// What a swap is to its order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SwapLeg {
+    /// The swap of a spot order.
+    Swap,
+    /// The organization's wallet pays the origin treasury.
+    Deposit,
+    /// The destination treasury pays the recipient.
+    Release,
+    /// The origin treasury pays the landed deposit back to the wallet.
+    Refund,
+    /// A leg this build does not name. Read-only: the server never sends it.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
 /// A swap of an order that ended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -222,6 +265,11 @@ pub struct OrderSwap {
     /// The swap's UUID, as each of its sign requests names it.
     #[schema(value_type = String, examples("5f0c1b9e-6c0b-5a43-9d6e-2f1f0a7f3c11"))]
     pub swap_id: Uuid,
+    /// What the swap is to its order.
+    #[schema(schema_with = open_swap_leg)]
+    pub leg: SwapLeg,
+    /// The chain the swap ran on. It is the order's `chain`, except on a release.
+    pub chain: SpotChain,
     /// The transaction that was sent. `null` when none was.
     pub signature: Option<String>,
     /// What a filled swap paid. `null` on a swap that did not fill.
@@ -282,10 +330,104 @@ pub struct Order {
     pub status: OrderStatus,
     /// Each swap of the order that ended, oldest first.
     pub swaps: Vec<OrderSwap>,
+    /// The destination side of a `crossChainSwap`. `null` on every other type.
+    pub cross_chain: Option<CrossChain>,
     /// When the server took the order.
     pub created_at: UnixMilliseconds,
     /// When the order last changed.
     pub updated_at: UnixMilliseconds,
+}
+
+/// Where a cross-chain order stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Settlement {
+    /// The deposit has not ended, moved nothing, or never started.
+    Depositing,
+    /// The deposit landed, and the release is under way.
+    Releasing,
+    /// The release filled.
+    Released,
+    /// The release moved nothing, and the refund is under way.
+    Refunding,
+    /// The refund filled.
+    Refunded,
+    /// Metastreams holds the deposit for an operator.
+    Held,
+    /// A settlement this build does not name. Read-only: the server never sends it.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// The destination side of a `crossChainSwap`, as the order object serves it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CrossChain {
+    /// The chain the recipient receives on.
+    pub destination_chain: SpotChain,
+    /// The token the recipient receives.
+    #[schema(value_type = String)]
+    pub destination_token_address: MultiChainAddress,
+    /// The wallet that receives the token.
+    #[schema(value_type = String)]
+    pub recipient_address: MultiChainAddress,
+    /// The least of the token the release accepts, in whole units.
+    #[schema(value_type = String)]
+    pub min_out: Decimal,
+    /// The fee the order pays, in basis points.
+    pub fee_bps: u16,
+    /// Where the order stands.
+    #[schema(schema_with = open_settlement)]
+    pub settlement: Settlement,
+}
+
+/// The answer of `POST /v1/orders/quote`, which prices a cross-chain swap. Its body is a
+/// [`CreateOrder`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CrossChainQuote {
+    /// What the deposit pays the origin treasury.
+    pub deposit: QuotedDeposit,
+    /// What the release spends from the destination treasury.
+    pub release: QuotedRelease,
+    /// The destination token the recipient receives at the quote's price, after every fee.
+    #[schema(value_type = String)]
+    pub estimated_out: Decimal,
+    /// The least the recipient receives, as `crossChain.minOut`.
+    #[schema(value_type = String)]
+    pub min_out: Decimal,
+    /// The fee, in basis points.
+    pub fee_bps: u16,
+    /// When the server priced the quote.
+    pub quoted_at: UnixMilliseconds,
+}
+
+/// The deposit of a quoted cross-chain swap.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotedDeposit {
+    /// The origin chain.
+    pub chain: SpotChain,
+    /// The origin treasury asset.
+    #[schema(value_type = String)]
+    pub token_address: MultiChainAddress,
+    /// The least of the asset the deposit pays the treasury.
+    #[schema(value_type = String)]
+    pub min_amount: Decimal,
+}
+
+/// The release of a quoted cross-chain swap.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotedRelease {
+    /// The destination chain.
+    pub chain: SpotChain,
+    /// The destination treasury asset.
+    #[schema(value_type = String)]
+    pub token_address: MultiChainAddress,
+    /// What the release spends when the deposit lands at its least amount.
+    #[schema(value_type = String)]
+    pub amount: Decimal,
 }
 
 /// Which statuses `GET /v1/orders` reads.
@@ -369,6 +511,22 @@ fn open_failure_kind() -> Object {
     )
 }
 
+fn open_swap_leg() -> Object {
+    open_enumeration(
+        "What the swap is to its order. This is an open enumeration: keep a value you do not \
+         recognize.",
+        enum_values::<SwapLeg>(),
+    )
+}
+
+fn open_settlement() -> Object {
+    open_enumeration(
+        "Where the cross-chain order stands. This is an open enumeration: keep a value you do \
+         not recognize.",
+        enum_values::<Settlement>(),
+    )
+}
+
 fn open_failure_outcome() -> Object {
     open_enumeration(
         "What the swap did on chain. This is an open enumeration: keep a value you do not \
@@ -381,6 +539,8 @@ fn open_failure_outcome() -> Object {
 mod tests {
     use super::*;
 
+    use serde_json::json;
+
     #[test]
     fn a_reader_keeps_a_status_or_failure_it_does_not_know() {
         let status: OrderStatus = serde_json::from_str("\"paused\"").expect("an open enum");
@@ -388,5 +548,88 @@ mod tests {
         let kind: FailureKind = serde_json::from_str("\"rugged\"").expect("an open enum");
         assert_eq!(kind, FailureKind::Unknown);
         assert_eq!(serde_json::to_string(&FailureOutcome::NotSent).expect("a name"), "\"notSent\"");
+        let leg: SwapLeg = serde_json::from_str("\"bridge\"").expect("an open enum");
+        assert_eq!(leg, SwapLeg::Unknown);
+        let settlement: Settlement = serde_json::from_str("\"paused\"").expect("an open enum");
+        assert_eq!(settlement, Settlement::Unknown);
+        let refused = serde_json::to_string(&FailureKind::ReleaseRefused).expect("a name");
+        assert_eq!(refused, "\"releaseRefused\"");
+    }
+
+    /// The cross-chain create the orders guide at <https://docs.metastreams.io> shows.
+    fn cross_chain_create() -> serde_json::Value {
+        json!({
+          "orderType": "crossChainSwap",
+          "chain": "bsc",
+          "walletAddress": "0x9f2c4b0e1d7a3c5e8b6f0a1d2c3e4f5a6b7c8d9e",
+          "tokenAddress": "0x55d398326f99059ff775485246999027b3197955",
+          "amount": { "kind": "tokens", "value": "100" },
+          "crossChain": {
+            "destinationChain": "solana",
+            "destinationTokenAddress": "So11111111111111111111111111111111111111112",
+            "recipientAddress": "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"
+          },
+          "slippageBps": 100
+        })
+    }
+
+    #[test]
+    fn a_cross_chain_create_reads_as_the_guide_shows_it_and_refuses_the_fields_it_sets() {
+        let create: CreateOrder =
+            serde_json::from_value(cross_chain_create()).expect("the guide's create");
+        assert_eq!(create.order_type, OrderType::CrossChainSwap);
+        let destination = create.cross_chain.as_ref().expect("a destination");
+        assert_eq!(destination.destination_chain, SpotChain::Solana);
+        assert_eq!(destination.min_out, None);
+        assert_eq!(serde_json::to_value(&create).expect("a body"), cross_chain_create());
+
+        for set in ["feeBps", "settlement"] {
+            let mut body = cross_chain_create();
+            body["crossChain"][set] = json!(30);
+            assert!(serde_json::from_value::<CreateOrder>(body).is_err(), "{set}");
+        }
+    }
+
+    #[test]
+    fn a_cross_chain_order_and_its_legs_read_and_write_as_the_guide_shows_them() {
+        let cross_chain = json!({
+          "destinationChain": "solana",
+          "destinationTokenAddress": "So11111111111111111111111111111111111111112",
+          "recipientAddress": "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
+          "minOut": "0.6248",
+          "feeBps": 30,
+          "settlement": "released"
+        });
+        let read: CrossChain = serde_json::from_value(cross_chain.clone()).expect("the guide's");
+        assert_eq!(read.settlement, Settlement::Released);
+        assert_eq!(serde_json::to_value(&read).expect("a view"), cross_chain);
+
+        let swaps = json!([
+          { "swapId": "7d1c0f0e-2b0f-5c0a-8a55-0c9e3f6b1d22", "leg": "deposit", "chain": "bsc",
+            "signature": "0xabc", "amountIn": "100", "amountOut": "99.2", "failure": null,
+            "endedAt": 1_795_000_060_000_u64 },
+          { "swapId": "a3f9b1c4-6e2d-5b7f-9c10-4d8e2a7b6c33", "leg": "release", "chain": "solana",
+            "signature": "5Uf", "amountIn": "98.902400", "amountOut": "0.6301", "failure": null,
+            "endedAt": 1_795_000_075_000_u64 }
+        ]);
+        let read: Vec<OrderSwap> = serde_json::from_value(swaps.clone()).expect("the guide's");
+        assert_eq!((read[0].leg, read[0].chain), (SwapLeg::Deposit, SpotChain::Bsc));
+        assert_eq!((read[1].leg, read[1].chain), (SwapLeg::Release, SpotChain::Solana));
+        assert_eq!(serde_json::to_value(&read).expect("the legs"), swaps);
+    }
+
+    #[test]
+    fn a_quote_reads_and_writes_as_the_guide_shows_it() {
+        let quote = json!({
+          "deposit": { "chain": "bsc", "tokenAddress": "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", "minAmount": "99.2" },
+          "release": { "chain": "solana", "tokenAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "amount": "98.902400" },
+          "estimatedOut": "0.6312",
+          "minOut": "0.6248",
+          "feeBps": 30,
+          "quotedAt": 1_795_000_000_000_u64
+        });
+        let read: CrossChainQuote = serde_json::from_value(quote.clone()).expect("the guide's");
+        assert_eq!(read.release.chain, SpotChain::Solana);
+        assert_eq!(serde_json::to_value(&read).expect("a quote"), quote);
     }
 }

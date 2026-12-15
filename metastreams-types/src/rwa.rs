@@ -98,6 +98,10 @@ pub enum AssetClass {
     Private,
     /// A coin that trades against the US dollar or a dollar stablecoin, such as BTC.
     Crypto,
+    /// A share of a fund that holds off-chain assets.
+    FundShare,
+    /// A share of a vault. The vault lends its deposits through on-chain contracts.
+    VaultShare,
     /// A class this build does not name. Read-only: the server never sends it, and a query cannot
     /// name it.
     #[serde(other, skip_serializing)]
