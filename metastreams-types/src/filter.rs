@@ -80,6 +80,7 @@ pub struct TokenFilter {
     pub funding_kinds: Vec<FundingSourceKind>,
     /// Substrings of the symbol or name; an address-shaped value matches the token address exactly.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(max_length = 256)]
     pub symbol_or_name: Vec<String>,
 
     /// Launchpads the token launched on.
@@ -270,9 +271,13 @@ impl TokenFilter {
     pub const MAX_TOKENS: usize = 100;
     /// The most values any other list takes, on either side.
     pub const MAX_LIST_VALUES: usize = 100;
+    /// The most characters a `symbolOrName` keyword holds, in the filter and in `exclude`. Each
+    /// schema `maxLength` repeats this value. A test checks that they match.
+    pub const MAX_KEYWORD_CHARS: usize = 256;
 
     /// Refuse a filter that is out of bounds: a `tokens` list outside 1 to 100, any other list
-    /// over [`Self::MAX_LIST_VALUES`], or a range with `min` above `max`.
+    /// over [`Self::MAX_LIST_VALUES`], a keyword over [`Self::MAX_KEYWORD_CHARS`], or a range
+    /// with `min` above `max`.
     pub fn validate(&self) -> Result<(), ErrorDetail> {
         let mut errors = Vec::new();
         self.check("", &mut errors);
@@ -289,6 +294,17 @@ impl TokenFilter {
         }
         let exclude_lists = self.exclude.as_ref().map(TokenExclude::list_lens).unwrap_or_default();
         check_list_lens(prefix, self.list_lens().into_iter().chain(exclude_lists), errors);
+        let excluded =
+            self.exclude.as_ref().map(|exclude| &exclude.symbol_or_name[..]).unwrap_or_default();
+        for (field, keywords) in
+            [("symbolOrName", &self.symbol_or_name[..]), ("exclude.symbolOrName", excluded)]
+        {
+            if keywords.iter().any(|keyword| keyword.chars().count() > Self::MAX_KEYWORD_CHARS) {
+                let message =
+                    format!("Each keyword holds at most {} characters.", Self::MAX_KEYWORD_CHARS);
+                errors.push(FieldError::new(format!("{prefix}{field}"), message));
+            }
+        }
 
         let mut ranges = Ranges::new(prefix, errors);
         ranges.check("priceUsd", &self.price_usd);
@@ -486,6 +502,7 @@ pub struct TokenExclude {
     pub funding_kinds: Vec<FundingSourceKind>,
     /// Symbol or name substrings to drop.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(max_length = 256)]
     pub symbol_or_name: Vec<String>,
     /// Launchpads to drop.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -646,8 +663,8 @@ pub struct TradeFilter {
 
 impl TradeFilter {
     /// Refuse a filter that is out of bounds. That is an empty address list, a list over
-    /// [`TokenFilter::MAX_LIST_VALUES`], or the zero address in `pools`. It is also a range with
-    /// `min` above `max`, here or in `token`.
+    /// [`TokenFilter::MAX_LIST_VALUES`], the zero address in `pools`, or a range with `min` above
+    /// `max`. It is also anything [`TokenFilter::validate`] refuses in `token`.
     pub fn validate(&self) -> Result<(), ErrorDetail> {
         let mut errors = Vec::new();
         check_address_lists(
@@ -756,8 +773,9 @@ pub struct TransferFilter {
 
 impl TransferFilter {
     /// Refuse a filter that is out of bounds. That is an empty address list, a list over
-    /// [`TokenFilter::MAX_LIST_VALUES`], or a range with `min` above `max`, here or in `token`.
-    /// It is also `native: true` beside `tokens` or `token`, which no transfer can match.
+    /// [`TokenFilter::MAX_LIST_VALUES`], or a range with `min` above `max`. It also refuses
+    /// anything [`TokenFilter::validate`] refuses in `token`, and `native: true` beside `tokens`
+    /// or `token`, which no transfer can match.
     pub fn validate(&self) -> Result<(), ErrorDetail> {
         let mut errors = Vec::new();
         check_address_lists(
@@ -858,8 +876,8 @@ pub struct CandleFilter {
 
 impl CandleFilter {
     /// Refuse a filter that is out of bounds. That is an empty address list, a list over
-    /// [`TokenFilter::MAX_LIST_VALUES`], or the zero address in `pools`. It is also a range with
-    /// `min` above `max`, here or in `token`.
+    /// [`TokenFilter::MAX_LIST_VALUES`], the zero address in `pools`, or a range with `min` above
+    /// `max`. It is also anything [`TokenFilter::validate`] refuses in `token`.
     pub fn validate(&self) -> Result<(), ErrorDetail> {
         let mut errors = Vec::new();
         check_address_lists([("tokens", &self.tokens), ("pools", &self.pools)], &mut errors);
@@ -1088,6 +1106,8 @@ fn refused<E: serde::de::Error>(field: &str, message: &str) -> E {
 mod tests {
     use super::*;
 
+    use utoipa::PartialSchema;
+
     use crate::error::ErrorCode;
 
     const SOL_TOKEN: &str = "So11111111111111111111111111111111111111112";
@@ -1226,6 +1246,31 @@ mod tests {
 
         serde_json::from_value::<TradeFilter>(serde_json::json!({ "anchors": ["usdcc"] }))
             .expect_err("an unknown anchor");
+    }
+
+    #[test]
+    fn a_keyword_holds_at_most_256_characters() {
+        let keywords = |keyword: String| {
+            filter(serde_json::json!({
+                "symbolOrName": ["pepe", keyword],
+                "exclude": { "symbolOrName": [keyword] }
+            }))
+            .expect("parses")
+        };
+        // The bound counts characters, not bytes, so 256 two-byte characters fit.
+        let at_bound = keywords("é".repeat(TokenFilter::MAX_KEYWORD_CHARS));
+        at_bound.validate().expect("256 characters fit");
+
+        let over = keywords("k".repeat(TokenFilter::MAX_KEYWORD_CHARS + 1));
+        let details = over.validate().expect_err("257 characters").details.expect("details");
+        assert_eq!(details[0]["field"], "symbolOrName");
+        assert_eq!(details[1]["field"], "exclude.symbolOrName");
+
+        for schema in [TokenFilter::schema(), TokenExclude::schema()] {
+            let schema = serde_json::to_value(schema).expect("a schema");
+            let items = &schema["properties"]["symbolOrName"]["items"];
+            assert_eq!(items["maxLength"], TokenFilter::MAX_KEYWORD_CHARS, "{schema}");
+        }
     }
 
     #[test]

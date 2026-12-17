@@ -273,7 +273,7 @@ mod tests {
         let address = listener.local_addr().expect("an address");
         let server = tokio::spawn(async move {
             let (tcp, _) = listener.accept().await.expect("a client");
-            #[expect(
+            #[allow(
                 clippy::result_large_err,
                 reason = "the websocket handshake callback fixes the error type"
             )]

@@ -250,7 +250,9 @@ impl Drop for Opened {
         if self.ended.get().is_none()
             && let Some(commands) = self.commands.upgrade()
         {
-            let _ = commands.try_send(Command::Unsubscribe { id: self.id });
+            if commands.try_send(Command::Unsubscribe { id: self.id }).is_err() {
+                tracing::debug!("commands.try_send failed: the receiver is gone");
+            }
         }
     }
 }
@@ -287,10 +289,14 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Driver<T> {
         debug!(%reason, "metastreams stream closed");
         self.closing.send_replace(Some(reason.clone()));
         for (_, pending) in self.pending.drain() {
-            let _ = pending.reply.send(Err(MetastreamsError::Closed(reason.clone())));
+            if pending.reply.send(Err(MetastreamsError::Closed(reason.clone()))).is_err() {
+                tracing::debug!("reply.send failed: the receiver is gone");
+            }
         }
         for (_, route) in self.routes.drain() {
-            let _ = route.ended.set(reason.clone());
+            if route.ended.set(reason.clone()).is_err() {
+                tracing::warn!("ended is set already");
+            }
         }
     }
 
@@ -393,7 +399,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Driver<T> {
         let ended = Arc::new(OnceLock::new());
         self.routes.insert(id, Route { channel, frames, ended: Arc::clone(&ended) });
         let commands = self.commands.clone();
-        let _ = reply.send(Ok(Opened { id, frames: receiver, ended, commands }));
+        if reply.send(Ok(Opened { id, frames: receiver, ended, commands })).is_err() {
+            tracing::debug!("reply.send failed: the receiver is gone");
+        }
     }
 
     /// Hands the refusal of subscribe `request` to its caller.
@@ -401,7 +409,10 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Driver<T> {
         let Some(Pending { channel, reply }) = self.pending.remove(request) else {
             return;
         };
-        let _ = reply.send(Err(MetastreamsError::Rejected { channel, error: Box::new(error) }));
+        if reply.send(Err(MetastreamsError::Rejected { channel, error: Box::new(error) })).is_err()
+        {
+            tracing::debug!("reply.send failed: the receiver is gone");
+        }
     }
 
     /// Ends subscription `id`, which the server closed with `error`. Its stream yields the frames
@@ -413,7 +424,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Driver<T> {
         };
         let (code, message) = (error.code, error.message.as_str());
         warn!(channel = route.channel, ?id, ?code, message, "metastreams ended a subscription");
-        let _ = route.ended.set(CloseReason::Failed(Box::new(error)));
+        if route.ended.set(CloseReason::Failed(Box::new(error))).is_err() {
+            tracing::warn!("ended is set already");
+        }
     }
 
     /// Hands `frame` to subscription `id` without waiting, so one unread subscription
@@ -431,7 +444,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Driver<T> {
             }
             Err(TrySendError::Full(_)) => {
                 let route = route.remove();
-                let _ = route.ended.set(CloseReason::Lagged);
+                if route.ended.set(CloseReason::Lagged).is_err() {
+                    tracing::warn!("ended is set already");
+                }
                 warn!(channel = route.channel, ?id, "metastreams subscription lagged; closing it");
                 self.send(&unsubscribe(route.channel, id)).await
             }
@@ -529,7 +544,7 @@ mod tests {
                 tcp.write_all(NOT_FOUND).await.expect("a write");
                 continue;
             }
-            #[expect(
+            #[allow(
                 clippy::result_large_err,
                 reason = "the websocket handshake callback fixes the error type"
             )]

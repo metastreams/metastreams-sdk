@@ -2,7 +2,7 @@
 
 All notable changes to the two crates in this repository. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both crates share one version.
 
-## 0.8.0 - 2026-12-15
+## 0.8.0 - 2026-12-17
 
 ### Breaking
 
@@ -14,6 +14,8 @@ All notable changes to the two crates in this repository. The format follows [Ke
 - `SignRequest.purpose`, `treasury_address`, `treasury_asset_address` and `cross_chain`, set only on a cross-chain deposit. A struct literal of `SignRequest` needs the new fields.
 - `ErrorCode` gains `NoRoute`, `OrderTooSmall`, `OrderOverLimit`, `MinOutUnreachable`, `CrossChainUnsupported`, `CrossChainUnavailable`, `TreasuryInsufficient`, `WalletsAlreadySetUp` and `WalletsNotSetUp`. A `match` on `ErrorCode` needs the new arms.
 - `AssetClass::FundShare` and `AssetClass::VaultShare`. A `match` on `AssetClass` needs the new arms.
+- `UiTokenHolders.count_proven`: whether the tracked balances sum to the verified supply, so `count` is every holder. It reads as `false` when absent. A struct literal of `UiTokenHolders` needs the new field.
+- `TokenFilter::validate` refuses a `symbolOrName` keyword over 256 characters, in the filter and in `exclude`. `TradeFilter`, `TransferFilter` and `CandleFilter` refuse the same in their `token`. The bound counts characters, not bytes, and the schema states it as `maxLength`.
 
 ### Added
 
@@ -21,11 +23,15 @@ All notable changes to the two crates in this repository. The format follows [Ke
 - The `order` types `CrossChainInput`, `CrossChain`, `Settlement`, `SwapLeg`, `CrossChainQuote`, `QuotedDeposit` and `QuotedRelease`, and the `signer` types `ListedTreasury`, `SignPurpose` and `DepositDestination`.
 - `UiChain`, one chain of `GET /v1/chains` with its display name, EVM chain id and gas token ticker.
 - `trade::trades_limit` is public: the page size a `limit` reads as, clamped to the allowed range.
+- `TokenFilter::MAX_KEYWORD_CHARS`, the most characters a `symbolOrName` keyword holds.
 
 ### Changed
 
 - `TradeSearch` with `filter.tokens` and an `asc` `timestamp` order reads oldest first, from the tokens' first trade, and pages forward. `UiSpotTrades` lists its trades in the order the read asks for.
 - `order_cancel` on a `crossChainSwap` whose deposit started answers `ORDER_IN_FLIGHT`, and the cancel does not hold: the order runs its legs to their end.
+- An address keyword in `SpotTokenFilters.symbol_or_name` or `exclude_symbol_or_name` matches the token address instead of the symbol or name.
+- `AssetSearchQuery.sort_by` puts exact symbol or name matches first, except under a `createdAt` sort.
+- The sockets log a close flush that fails, a close the peer does not echo in time, and an answer whose receiver is gone, instead of dropping each silently.
 
 ## 0.7.0 - 2026-12-12
 

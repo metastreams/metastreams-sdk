@@ -189,7 +189,9 @@ pub(crate) async fn read_frame<T: AsyncRead + AsyncWrite + Unpin>(
         Some(Ok(Message::Text(text))) => Ok(Some(text)),
         Some(Ok(Message::Close(frame))) => {
             // tungstenite queues the reply to a close, and only a flush sends it.
-            let _ = timeout(CLOSE_GRACE, socket.flush()).await;
+            if let Err(error) = timeout(CLOSE_GRACE, socket.flush()).await {
+                tracing::warn!(?error, "socket.flush failed");
+            }
             Err(CloseReason::from_frame(frame))
         }
         Some(Ok(_)) => Ok(None),
@@ -203,13 +205,18 @@ pub(crate) async fn close_socket<T: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<T>,
 ) {
     let normal = CloseFrame { code: CloseCode::Normal, reason: "".into() };
-    let _ = timeout(CLOSE_GRACE, async {
+    // A peer that does not echo the close within the grace gets dropped.
+    if timeout(CLOSE_GRACE, async {
         // A socket dropped before the echo can reset the server's read of the close.
         if socket.close(Some(normal)).await.is_ok() {
             while let Some(Ok(_)) = socket.next().await {}
         }
     })
-    .await;
+    .await
+    .is_err()
+    {
+        tracing::debug!("the peer did not echo the close in time");
+    }
 }
 
 /// Waits for the reason the socket's task publishes as it ends.

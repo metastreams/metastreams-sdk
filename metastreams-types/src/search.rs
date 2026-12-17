@@ -49,7 +49,8 @@ pub struct AssetSearchQuery {
     /// `false` also admits tokens that never launched through one. Needs `kind=spotToken`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graduated: Option<bool>,
-    /// Order hits by this attribute over the whole candidate set, instead of by relevance.
+    /// Order hits by this attribute instead of by relevance.
+    /// Exact symbol or name matches come first, except under a `createdAt` sort.
     /// An attribute other than `relevance` needs `kind=spotToken`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[param(example = "volume24h")]
