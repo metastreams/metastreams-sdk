@@ -1,4 +1,4 @@
-//! Reads one token and prints its name, symbol and pools.
+//! Reads one token and prints its name, symbol, holder count and pools.
 //!
 //! `METASTREAMS_API_KEY=... cargo run -p metastreams-sdk --example token_details [address]`
 
@@ -22,6 +22,9 @@ async fn main() -> metastreams_sdk::Result<()> {
         let card = &token.card;
         println!("{} ({}) on {}", card.name, card.symbol, card.chain);
         println!("supply {} across {} pools", token.supply, card.pools.len());
+        let holders = &card.holders;
+        let proven = if holders.count_proven { "every holder" } else { "a lower bound" };
+        println!("{} holders ({proven})", holders.count);
         for pool in &card.pools {
             println!("  {pool:?}");
         }

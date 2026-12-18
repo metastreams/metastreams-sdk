@@ -15,7 +15,7 @@ The crates are not on crates.io yet. Take them as a git dependency pinned to a t
 
 ```toml
 [dependencies]
-metastreams-sdk = { git = "https://github.com/metastreams/metastreams-sdk", tag = "v0.7.0" }
+metastreams-sdk = { git = "https://github.com/metastreams/metastreams-sdk", tag = "v0.8.0" }
 tokio           = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -84,6 +84,8 @@ The SDK never reconnects. The server keeps no subscription across sockets and re
 ## Orders and signing
 
 A trading key places orders with `order_create`, reads them with `orders`, and cancels one with `order_cancel`. Each placement names an idempotency key: send the same key again after a transport failure, and the order is never placed twice. The `spot.orders` channel sends an order's whole object each time it changes. For a key that cannot trade, every order path answers `NOT_FOUND`.
+
+A `crossChainSwap` order sells a token on one chain and pays another token to a recipient on another chain. Its create body names the destination in `cross_chain`. `order_quote` prices that body and places nothing. Each swap of an order names its `leg` (deposit, release or refund), and `Order.cross_chain.settlement` says where the order stands. `signer_settings` lists the treasuries a deposit pays.
 
 The server sends each swap's unsigned transaction to the organization's signer: to its callback URL when `signer_settings_set` names one, or else to each open signer socket. `connect_signer` opens one:
 

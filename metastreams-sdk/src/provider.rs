@@ -29,7 +29,7 @@ use metastreams_types::connect::UiStreamConnection;
 use metastreams_types::discovery::{SpotPulseSubscriptionConfig, UiSpotPulseUpdate};
 use metastreams_types::launchpad::{LaunchpadsQuery, UiLaunchpads};
 use metastreams_types::native_price::{NativePricesQuery, UiNativePrice};
-use metastreams_types::order::{CreateOrder, Order, OrderList, OrdersQuery};
+use metastreams_types::order::{CreateOrder, CrossChainQuote, Order, OrderList, OrdersQuery};
 use metastreams_types::portfolio::{PortfolioQuery, UiPortfolioResponse};
 use metastreams_types::position::{PositionsQuery, UiSpotPositions};
 use metastreams_types::rwa::{RwaQuery, UiRwaPage};
@@ -213,7 +213,7 @@ impl MetastreamsProvider {
         self.send(self.client.get(self.url("v1/ohlcv")).query(&query)).await
     }
 
-    /// One page of the trades that a `spot.trades` filter keeps, newest first or ranked.
+    /// One page of the trades that a `spot.trades` filter keeps, in time order or ranked.
     /// It calls `POST /v1/trades`.
     #[instrument(skip(self))]
     pub async fn trades(&self, search: &TradeSearch) -> Result<UiSpotTrades> {
@@ -356,6 +356,17 @@ impl MetastreamsProvider {
         self.send(request).await
     }
 
+    /// Prices a cross-chain swap and places nothing, `POST /v1/orders/quote`. `request` is the
+    /// create body of a `crossChainSwap`.
+    ///
+    /// # Errors
+    /// A swap the treasuries cannot serve answers `Api` with its code, such as `NO_ROUTE` or
+    /// `ORDER_OVER_LIMIT`.
+    #[instrument(skip(self))]
+    pub async fn order_quote(&self, request: &CreateOrder) -> Result<CrossChainQuote> {
+        self.send(self.client.post(self.url("v1/orders/quote")).json(request)).await
+    }
+
     /// One page of the organization's orders, newest first, `GET /v1/orders`.
     #[instrument(skip(self))]
     pub async fn orders(&self, query: &OrdersQuery) -> Result<OrderList> {
@@ -365,8 +376,9 @@ impl MetastreamsProvider {
     /// Cancels an order and answers it as it stands, `DELETE /v1/orders/{id}`.
     ///
     /// # Errors
-    /// A swap under way answers `Api` with `ORDER_IN_FLIGHT`. The cancel still holds, and the
-    /// order closes as cancelled once that swap ends.
+    /// A swap under way, or a `crossChainSwap` whose deposit started, answers `Api` with
+    /// `ORDER_IN_FLIGHT`. A spot order's cancel holds, and the order closes as cancelled once
+    /// that swap ends. A `crossChainSwap` runs its legs to their end, and the cancel does not hold.
     #[instrument(skip(self))]
     pub async fn order_cancel(&self, id: Uuid) -> Result<Order> {
         self.send(self.client.delete(self.url(&format!("v1/orders/{id}")))).await
@@ -621,6 +633,7 @@ mod tests {
             priority_fee_native: None,
             validator_tip_native: None,
             expires_at: None,
+            cross_chain: None,
         };
         let order = provider(&server).order_create("buy-jup-1", &create).await.expect("an order");
 
