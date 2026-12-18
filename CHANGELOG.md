@@ -2,7 +2,7 @@
 
 All notable changes to the two crates in this repository. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both crates share one version.
 
-## 0.8.0 - 2026-12-17
+## 0.8.0 - 2026-12-18
 
 ### Breaking
 
@@ -16,6 +16,7 @@ All notable changes to the two crates in this repository. The format follows [Ke
 - `AssetClass::FundShare` and `AssetClass::VaultShare`. A `match` on `AssetClass` needs the new arms.
 - `UiTokenHolders.count_proven`: whether the tracked balances sum to the verified supply, so `count` is every holder. It reads as `false` when absent. A struct literal of `UiTokenHolders` needs the new field.
 - `TokenFilter::validate` refuses a `symbolOrName` keyword over 256 characters, in the filter and in `exclude`. `TradeFilter`, `TransferFilter` and `CandleFilter` refuse the same in their `token`. The bound counts characters, not bytes, and the schema states it as `maxLength`.
+- `UiTokenPool.reserves`, an `Option<UiPoolReserves>` with the pool's token and quote reserves in USD. It is never on the wire, so a pool the SDK reads holds `None`. A struct literal of `UiTokenPool` needs the new field.
 
 ### Added
 
@@ -24,13 +25,13 @@ All notable changes to the two crates in this repository. The format follows [Ke
 - `UiChain`, one chain of `GET /v1/chains` with its display name, EVM chain id and gas token ticker.
 - `trade::trades_limit` is public: the page size a `limit` reads as, clamped to the allowed range.
 - `TokenFilter::MAX_KEYWORD_CHARS`, the most characters a `symbolOrName` keyword holds.
+- `token::pool::UiPoolReserves`, a pool's token reserve and quote reserve, each valued in USD.
 
 ### Changed
 
 - `TradeSearch` with `filter.tokens` and an `asc` `timestamp` order reads oldest first, from the tokens' first trade, and pages forward. `UiSpotTrades` lists its trades in the order the read asks for.
 - `order_cancel` on a `crossChainSwap` whose deposit started answers `ORDER_IN_FLIGHT`, and the cancel does not hold: the order runs its legs to their end.
 - An address keyword in `SpotTokenFilters.symbol_or_name` or `exclude_symbol_or_name` matches the token address instead of the symbol or name.
-- `AssetSearchQuery.sort_by` puts exact symbol or name matches first, except under a `createdAt` sort.
 - The sockets log a close flush that fails, a close the peer does not echo in time, and an answer whose receiver is gone, instead of dropping each silently.
 
 ## 0.7.0 - 2026-12-12

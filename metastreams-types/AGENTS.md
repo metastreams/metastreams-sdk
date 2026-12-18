@@ -15,7 +15,7 @@ Read <https://docs.metastreams.io> before changing anything here — every type 
 | `time.rs` | The `UnixMilliseconds` copy — the instant every timestamp carries |
 | `address.rs` | The `MultiChainAddress` copy — a Solana or EVM address, checked without a chain SDK |
 | `sort.rs` | The `SortOrder` copy |
-| `token/` | The token object, `UiSpotToken` and its groups; `pool.rs` holds its pools, `fees.rs` its trade fees, `platform.rs` `UiPlatform`, `annotation.rs` the `TokenAnnotation` copy, `funding.rs` the funding enum copies, `graduation.rs` the `GraduationStage` copy, and `holders.rs` `UiSpotHolder`, the holder list, the holders query and the `HolderPeriod` copy |
+| `token/` | The token object, `UiSpotToken` and its groups; `pool.rs` holds its pools and their reserves, `fees.rs` its trade fees, `platform.rs` `UiPlatform`, `annotation.rs` the `TokenAnnotation` copy, `funding.rs` the funding enum copies, `graduation.rs` the `GraduationStage` copy, and `holders.rs` `UiSpotHolder`, the holder list, the holders query and the `HolderPeriod` copy |
 | `candle.rs` | The OHLCV bucket, the candles response, the candles query, and the `Timeframe`, `CandleMetric` and `CandleDenomination` copies |
 | `native_price.rs` | The native price object, one chain's gas asset priced in USD, its list response, and its query |
 | `trade.rs` | `UiSpotTrade`, its page, both trade queries, the trader's identities, the `flags` filter kinds, the identity feed, and the `TradeDirection`, `WalletFlag` and `IdentitySource` copies |
