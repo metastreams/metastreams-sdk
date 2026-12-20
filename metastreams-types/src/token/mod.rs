@@ -265,6 +265,9 @@ pub struct UiTokenFees {
 pub struct UiTokenHolders {
     /// Current holder count.
     pub count: u64,
+    /// Whether the tracked balances sum to the verified supply, so `count` is every holder.
+    #[serde(default)]
+    pub count_proven: bool,
     /// Share of supply held by the top 10 current holders.
     #[schema(value_type = Decimal, examples("34.5"))]
     pub top10_pct: Decimal,

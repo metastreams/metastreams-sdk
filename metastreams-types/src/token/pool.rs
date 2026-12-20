@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::decimal::Decimal;
 use crate::money::UiMoney;
 
 /// One of a token's top pools.
@@ -19,6 +20,18 @@ pub struct UiTokenPool {
     pub liquidity: UiMoney,
     /// Trade volume over the trailing 24 hours. It is `null` when the pool has no measured volume.
     pub volume_24h: Option<UiMoney>,
+    /// The pool's two reserves in USD; `None` without a reserve reading.
+    #[serde(skip)]
+    pub reserves: Option<UiPoolReserves>,
+}
+
+/// A pool's two reserves, each valued in USD.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiPoolReserves {
+    /// The token reserve at the pool's USD price.
+    pub token_usd: Decimal,
+    /// The quote reserve in USD.
+    pub quote_usd: Decimal,
 }
 
 /// The asset a pool quotes its token in.

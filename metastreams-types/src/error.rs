@@ -96,6 +96,25 @@ pub enum ErrorCode {
     OrderInFlight,
     /// A delete of an organization that holds orders. Their swap records stay.
     OrganizationHasOrders,
+    /// A cross-chain create or quote whose deposit or release no route trades.
+    NoRoute,
+    /// A cross-chain create or quote whose release rounds down to nothing.
+    OrderTooSmall,
+    /// A cross-chain create or quote over a treasury's limit for one release or for the day.
+    OrderOverLimit,
+    /// A cross-chain create or quote whose `crossChain.minOut` is above what the release pays now.
+    MinOutUnreachable,
+    /// A cross-chain create or quote on a chain with no treasury.
+    CrossChainUnsupported,
+    /// A cross-chain create or quote that Metastreams cannot price now. A treasury is not ready,
+    /// or a price comes too late.
+    CrossChainUnavailable,
+    /// A cross-chain create or quote whose destination treasury cannot pay the release now.
+    TreasuryInsufficient,
+    /// A wallets setup of an organization whose wallets are already set up.
+    WalletsAlreadySetUp,
+    /// A wallets secret rotation or settings write before the wallets setup.
+    WalletsNotSetUp,
     /// A code this build does not name. Read-only: the server never sends it.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -193,5 +212,23 @@ mod tests {
         let detail: ErrorDetail =
             serde_json::from_str(r#"{"code":"SOME_NEW_CODE","message":"New."}"#).expect("parses");
         assert_eq!(detail.code, ErrorCode::Unknown);
+    }
+
+    #[test]
+    fn the_cross_chain_codes_read_as_the_conventions_name_them() {
+        let codes = [
+            (ErrorCode::NoRoute, "NO_ROUTE"),
+            (ErrorCode::OrderTooSmall, "ORDER_TOO_SMALL"),
+            (ErrorCode::OrderOverLimit, "ORDER_OVER_LIMIT"),
+            (ErrorCode::MinOutUnreachable, "MIN_OUT_UNREACHABLE"),
+            (ErrorCode::CrossChainUnsupported, "CROSS_CHAIN_UNSUPPORTED"),
+            (ErrorCode::CrossChainUnavailable, "CROSS_CHAIN_UNAVAILABLE"),
+            (ErrorCode::TreasuryInsufficient, "TREASURY_INSUFFICIENT"),
+        ];
+        for (code, name) in codes {
+            let json = serde_json::to_value(code).expect("a code serializes");
+            assert_eq!(json, name);
+            assert_eq!(serde_json::from_value::<ErrorCode>(json).expect("a code reads"), code);
+        }
     }
 }

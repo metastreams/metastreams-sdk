@@ -110,8 +110,9 @@ impl TradesQuery {
 /// The body of `POST /v1/trades`: trade history under any `spot.trades` filter.
 ///
 /// `filter` takes every key a `spot.trades` subscription takes. A `timestamp` order reads newest
-/// first and pages back through history. Any other order ranks one window of trades by that
-/// value, and needs `fromAt`.
+/// first and pages back through history. With `filter.tokens`, an `asc` `timestamp` order reads
+/// oldest first from the tokens' first trade and pages forward. Any other order ranks one window
+/// of trades by that value, and needs `fromAt`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TradeSearch {
@@ -128,7 +129,7 @@ pub struct TradeSearch {
     /// The value that orders the trades; `timestamp` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort_by: Option<TradeSortField>,
-    /// `desc` when absent. A `timestamp` order is always `desc`.
+    /// `desc` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<SortOrder>,
     /// Trades per page, 20 when absent. A value outside 1–100 is clamped into it.
@@ -235,11 +236,11 @@ pub struct UiSpotTrade {
     pub timestamp: UnixMilliseconds,
 }
 
-/// A page of trades, newest first.
+/// A page of trades, in the order the read asks for.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiSpotTrades {
-    /// Trades on the requested page, newest first.
+    /// Trades on the requested page, in the read's order.
     pub trades: Vec<UiSpotTrade>,
     /// Cursor for the next page; `null` on the last page.
     pub next_cursor: Option<String>,
@@ -454,7 +455,8 @@ pub enum TraderSource {
     /// paid the input, or a contract funded this EOA or 7702 wallet. In the second case, the
     /// account paid the venues itself and is not a custodian.
     NetReceiver,
-    /// The account that paid the input out of what the input token's own contract sent it.
+    /// The account that paid the input out of what the input token's own contract sent it. When
+    /// the token's own contract sells for itself, the account is that contract.
     TokenFunded,
     /// A declared custodian, or a declared solver's payout router, settled this account's trade.
     Registry,
@@ -485,7 +487,7 @@ pub enum TraderSource {
 }
 
 /// `limit`, or the default when absent, clamped to `1..=`[`TRADES_LIMIT_MAX`].
-pub(crate) fn trades_limit(limit: Option<u32>) -> u32 {
+pub fn trades_limit(limit: Option<u32>) -> u32 {
     limit.unwrap_or(TRADES_LIMIT_DEFAULT).clamp(1, TRADES_LIMIT_MAX)
 }
 

@@ -64,10 +64,12 @@ pub struct SpotTokenFilters {
     /// Only show tokens that have at least one social link
     pub with_at_least_one_social: Option<bool>,
 
-    /// Include tokens whose symbol or name matches any keyword (case-insensitive)
+    /// Include tokens whose symbol or name matches any keyword (case-insensitive).
+    /// An address keyword matches the token address instead.
     pub symbol_or_name: Option<Vec<String>>,
 
-    /// Exclude tokens whose symbol or name matches any keyword (case-insensitive)
+    /// Exclude tokens whose symbol or name matches any keyword (case-insensitive).
+    /// An address keyword matches the token address instead.
     pub exclude_symbol_or_name: Option<Vec<String>>,
 
     /// Exclude tokens whose website host matches any entry (URL or bare domain)
