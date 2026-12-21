@@ -15,7 +15,7 @@ The crates are not on crates.io yet. Take them as a git dependency pinned to a t
 
 ```toml
 [dependencies]
-metastreams-sdk = { git = "https://github.com/metastreams/metastreams-sdk", tag = "v0.8.0" }
+metastreams-sdk = { git = "https://github.com/metastreams/metastreams-sdk", tag = "v0.9.0" }
 tokio           = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -66,6 +66,8 @@ async fn main() -> metastreams_sdk::Result<()> {
     Ok(())
 }
 ```
+
+`subscribe_throttled` asks the server to pace a `spot.trades`, `spot.candles` or `spot.tokens` subscription.
 
 ### Routes
 

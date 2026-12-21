@@ -141,6 +141,16 @@ pub struct UiCandle {
     /// Traded volume, in the requested denomination.
     #[schema(example = 1000.0)]
     pub volume: f64,
+    /// Number of buy trades in the candle.
+    #[schema(example = 12)]
+    pub buys: u64,
+    /// Number of sell trades in the candle.
+    #[schema(example = 9)]
+    pub sells: u64,
+    /// The token's USD liquidity at the candle's close.
+    /// `null` for a pool's candle, and when no liquidity is known.
+    #[schema(example = 25000.0)]
+    pub liquidity_usd: Option<f64>,
 }
 
 /// One token's candle buckets, as the deprecated single-token OHLCV read returns them.

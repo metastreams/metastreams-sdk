@@ -2,6 +2,24 @@
 
 All notable changes to the two crates in this repository. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both crates share one version.
 
+## 0.9.0 - 2026-12-21
+
+### Breaking
+
+- `UiCandle.buys` and `UiCandle.sells`, the candle's buy and sell trade counts, and `UiCandle.liquidity_usd`, the token's USD liquidity at the candle's close (`null` for a pool's candle or when unknown). A struct literal of `UiCandle` needs the new fields.
+- `UiTokenSecurity.is_scam`: whether the flags prove a scam, an EVM honeypot or a sell cut of 100%. `false` does not prove the token safe. A struct literal of `UiTokenSecurity` needs the new field.
+- `UiSpotPulseToken.dev_tokens_created` and `dev_tokens_migrated`, the tokens the creator launched and the ones that migrated off their launchpad, each `null` when uncounted. A struct literal of `UiSpotPulseToken` needs the new fields.
+- `UiPlatform::PumpApp` (`pumpApp`, `platform_name` `pump`): trades placed in the pump.fun app, not on its launchpad. A `match` on `UiPlatform` needs the new arm.
+- `UiTokenPool.unpriced` and `UiTokenPool.price`, the pool's own price of the token. Neither is on the wire, so a pool the SDK reads holds `false` and `None`. A struct literal of `UiTokenPool` needs both fields.
+
+### Added
+
+- `TradeFilter` is `Throttled`, so `StreamConnection::subscribe_throttled` paces a `spot.trades` subscription.
+
+### Changed
+
+- `UiTokenPool` equality ignores `unpriced` and `price`.
+
 ## 0.8.0 - 2026-12-18
 
 ### Breaking

@@ -749,7 +749,8 @@ mod tests {
     fn candle(open: f64) -> Value {
         json!({
             "chain": "solana", "token": MINT, "pool": null, "timeframe": "1m",
-            "time": AT, "open": open, "high": 2.0, "low": 0.5, "close": 0.7, "volume": 10.0
+            "time": AT, "open": open, "high": 2.0, "low": 0.5, "close": 0.7, "volume": 10.0,
+            "buys": 1, "sells": 0, "liquidityUsd": null
         })
     }
 
@@ -821,7 +822,7 @@ mod tests {
                 "proTraderCount": 0,
                 "fundedByCexPct": "0",
             },
-            "security": { "mintDisabled": true, "transferBlockable": false, "rugPct": "0" },
+            "security": { "mintDisabled": true, "transferBlockable": false, "rugPct": "0", "isScam": false },
             "metadata": { "twitterReuseCount": 0 },
             "updatedAt": AT,
         })

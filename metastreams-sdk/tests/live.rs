@@ -148,6 +148,8 @@ async fn every_token_read_answers() {
     };
     let series = provider.ohlcv(&query).await.expect("ohlcv");
     assert!(series.iter().any(|series| !series.candles.is_empty()), "no candles");
+    let traded = series.iter().flat_map(|series| &series.candles).any(|c| c.buys + c.sells > 0);
+    assert!(traded, "no candle counts a trade");
 
     let search = TradeSearch {
         filter: TradeFilter {
@@ -329,6 +331,8 @@ async fn every_busy_channel_sends_a_readable_update() {
 
     let trades = TradeFilter { chains: solana.clone(), ..TradeFilter::default() };
     first_update(stream.subscribe(&trades).await.expect("spot.trades")).await;
+    let throttled = stream.subscribe_throttled(&trades, Duration::from_millis(500)).await;
+    first_update(throttled.expect("throttled spot.trades")).await;
 
     let transfers = TransferFilter { chains: solana.clone(), ..TransferFilter::default() };
     first_update(stream.subscribe(&transfers).await.expect("spot.transfers")).await;

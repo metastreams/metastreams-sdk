@@ -59,6 +59,8 @@ impl Subscription for TradeFilter {
     type Exit = NoExit;
 }
 
+impl Throttled for TradeFilter {}
+
 impl Subscription for TransferFilter {
     const CHANNEL: &'static str = "spot.transfers";
     type Update = UiSpotTransfer;

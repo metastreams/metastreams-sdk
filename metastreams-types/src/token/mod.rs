@@ -80,6 +80,11 @@ pub struct UiSpotPulseToken {
     /// The creator wallet's first inbound funding. Always present; its status says whether the
     /// lookup has settled.
     pub dev_funding: UiDevFunding,
+    /// Tokens the creator has launched. `null` when no source has counted them.
+    pub dev_tokens_created: Option<u32>,
+    /// Tokens of the creator that migrated (graduated) off their launchpad. `null` when no
+    /// source has counted them.
+    pub dev_tokens_migrated: Option<u32>,
     /// Creation timestamp.
     pub created_at: UnixMilliseconds,
     /// Launchpad the token launched through; `null` for non-launchpad tokens.
@@ -362,6 +367,9 @@ pub struct UiTokenSecurity {
     /// Share of supply held by wallets a security source labels malicious, rug pullers included, 0-100.
     #[schema(value_type = Decimal, examples("2.0"))]
     pub rug_pct: Decimal,
+    /// Whether the flags prove a scam: an EVM honeypot, or a sell cut of 100%.
+    /// `false` does not prove the token is safe.
+    pub is_scam: bool,
 }
 
 /// Off-chain project metadata; every field nullable.
