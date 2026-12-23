@@ -150,6 +150,11 @@ async fn every_token_read_answers() {
     assert!(series.iter().any(|series| !series.candles.is_empty()), "no candles");
     let traded = series.iter().flat_map(|series| &series.candles).any(|c| c.buys + c.sells > 0);
     assert!(traded, "no candle counts a trade");
+    let split = series.iter().flat_map(|series| &series.candles);
+    for candle in split {
+        let sides = (candle.buy_volume.is_some(), candle.sell_volume.is_some());
+        assert!(sides.0 == sides.1, "a candle's side volumes are null together");
+    }
 
     let search = TradeSearch {
         filter: TradeFilter {

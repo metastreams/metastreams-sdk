@@ -2,10 +2,11 @@
 
 All notable changes to the two crates in this repository. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both crates share one version.
 
-## 0.9.0 - 2026-12-21
+## 0.9.0 - 2026-12-23
 
 ### Breaking
 
+- `UiCandle.buy_volume` and `UiCandle.sell_volume`, the candle's buy and sell volume as `UiMoney` in both units, whatever the requested denomination. Both are `null` when the bucket holds no measured buy/sell split, and a candle without them reads as `None`. A struct literal of `UiCandle` needs the new fields.
 - `UiCandle.buys` and `UiCandle.sells`, the candle's buy and sell trade counts, and `UiCandle.liquidity_usd`, the token's USD liquidity at the candle's close (`null` for a pool's candle or when unknown). A struct literal of `UiCandle` needs the new fields.
 - `UiTokenSecurity.is_scam`: whether the flags prove a scam, an EVM honeypot or a sell cut of 100%. `false` does not prove the token safe. A struct literal of `UiTokenSecurity` needs the new field.
 - `UiSpotPulseToken.dev_tokens_created` and `dev_tokens_migrated`, the tokens the creator launched and the ones that migrated off their launchpad, each `null` when uncounted. A struct literal of `UiSpotPulseToken` needs the new fields.
@@ -19,6 +20,8 @@ All notable changes to the two crates in this repository. The format follows [Ke
 ### Changed
 
 - `UiTokenPool` equality ignores `unpriced` and `price`.
+- `UiSpotTrade` documents the new netting rule: on EVM chains, a route from one non-quote token to another now nets into two trades, a sell of the start token and a buy of the end token, each missing when its price is unknown. On Starknet such a route still gives no trade, and a route that ends in its start token does not net.
+- `UiCandle` documents that `buys` and `sells` count trade legs, and that they are `0` or partial in a bucket without a measured buy/sell split.
 
 ## 0.8.0 - 2026-12-18
 

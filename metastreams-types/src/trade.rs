@@ -186,10 +186,12 @@ pub enum TradeSortField {
 }
 
 /// One wallet's trade of the token. A route through several pools nets into one trade, from its
-/// start token to its end token. On Solana, a route nets only when exactly one end is a quote
-/// asset. Otherwise each leg is its own trade. On EVM chains, a route between two tokens that
-/// are not quote assets gives no trade. A token that a netted route only passes through gets no
-/// trade. Its candles and volume still count each of its legs against a quote asset.
+/// start token to its end token. A route that ends in its start token does not net. On Solana, a
+/// route nets only when exactly one end is a quote asset. Otherwise each leg is its own trade. On
+/// EVM chains, a route from one non-quote token to another nets into two trades. They are a sell
+/// of the start token and a buy of the end token. Either one is missing when its price is unknown.
+/// On Starknet, such a route gives no trade. A token that a netted route only passes through gets
+/// no trade. Its candles and volume still count each of its legs against a quote asset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiSpotTrade {
