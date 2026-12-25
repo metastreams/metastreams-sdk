@@ -2,10 +2,13 @@
 
 All notable changes to the two crates in this repository. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both crates share one version.
 
-## 0.9.0 - 2026-12-23
+## 0.9.0 - 2026-12-25
 
 ### Breaking
 
+- `SpotChain::Ink` (`ink`, gas token ETH), `SpotChain::Arbitrum` (`arbitrum`, gas token ETH) and `SpotChain::Avalanche` (`avalanche`, gas token AVAX), all in the EVM address family. A `match` on `SpotChain` needs the new arms.
+- `DepositAsset::Avax` (`AVAX`), Avalanche C-Chain's gas token. A `match` on `DepositAsset` needs the new arm.
+- `UiTokenWindowStats.open_price`, `high_price` and `low_price`, the window's open, highest accepted mark and lowest accepted mark as `UiMoney`. Each is `null` while unknown, and a window without them reads as `None`. The open can sit above the high or below the low. A struct literal of `UiTokenWindowStats` needs the new fields.
 - `UiCandle.buy_volume` and `UiCandle.sell_volume`, the candle's buy and sell volume as `UiMoney` in both units, whatever the requested denomination. Both are `null` when the bucket holds no measured buy/sell split, and a candle without them reads as `None`. A struct literal of `UiCandle` needs the new fields.
 - `UiCandle.buys` and `UiCandle.sells`, the candle's buy and sell trade counts, and `UiCandle.liquidity_usd`, the token's USD liquidity at the candle's close (`null` for a pool's candle or when unknown). A struct literal of `UiCandle` needs the new fields.
 - `UiTokenSecurity.is_scam`: whether the flags prove a scam, an EVM honeypot or a sell cut of 100%. `false` does not prove the token safe. A struct literal of `UiTokenSecurity` needs the new field.
@@ -20,6 +23,8 @@ All notable changes to the two crates in this repository. The format follows [Ke
 ### Changed
 
 - `UiTokenPool` equality ignores `unpriced` and `price`.
+- A REST read that names no chains now sends `ink`, `arbitrum` and `avalanche` too, because it names every chain the build knows.
+- `TraderSource::NetPayer` documents that it also marks the owner the venue's log states for an order another account fills. `TraderSource::NetReceiver` documents that it also marks the receiver the venue's log states for an order a contract owns and another account fills.
 - `UiSpotTrade` documents the new netting rule: on EVM chains, a route from one non-quote token to another now nets into two trades, a sell of the start token and a buy of the end token, each missing when its price is unknown. On Starknet such a route still gives no trade, and a route that ends in its start token does not net.
 - `UiCandle` documents that `buys` and `sells` count trade legs, and that they are `0` or partial in a bucket without a measured buy/sell split.
 

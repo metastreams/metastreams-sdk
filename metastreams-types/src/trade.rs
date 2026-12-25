@@ -438,7 +438,8 @@ pub enum TraderSource {
     /// The transaction sender, where it paid the input or received the output.
     NetSender,
     /// The account that paid the input. No account both paid and received, and the sender is not
-    /// a party.
+    /// a party. Also the owner that the venue's log states for an order another account fills. An
+    /// earlier transaction paid for that order.
     NetPayer,
     /// The transaction sender, published because no account paid the input or several accounts
     /// tie.
@@ -455,7 +456,8 @@ pub enum TraderSource {
     NetHolder,
     /// The one account that kept the output, where the sender is not a party. Either no account
     /// paid the input, or a contract funded this EOA or 7702 wallet. In the second case, the
-    /// account paid the venues itself and is not a custodian.
+    /// account paid the venues itself and is not a custodian. Also the receiver that the venue's
+    /// log states for an order that a contract owns and another account fills.
     NetReceiver,
     /// The account that paid the input out of what the input token's own contract sent it. When
     /// the token's own contract sells for itself, the account is that contract.

@@ -133,6 +133,10 @@ async fn every_token_read_answers() {
     let tokens = provider.tokens(&query).await.expect("tokens");
     assert_eq!(tokens.len(), 1, "one token per chain in scope");
     assert_eq!(tokens[0].card.address.to_string(), token.to_string());
+    let day = &tokens[0].card.stats.h24;
+    if let (Some(high), Some(low)) = (&day.high_price, &day.low_price) {
+        assert!(high.native.0 >= low.native.0, "the window's high is below its low");
+    }
 
     let query = CandleSeriesQuery {
         tokens: vec![token.clone()],

@@ -49,6 +49,12 @@ pub enum SpotChain {
     #[serde(rename = "hyper_evm")]
     #[strum(serialize = "hyper_evm")]
     HyperEvm,
+    /// Ink mainnet (Kraken's OP Stack L2). Native gas token is ETH.
+    Ink,
+    /// Arbitrum One mainnet (EVM L2). Native gas token is ETH.
+    Arbitrum,
+    /// Avalanche C-Chain mainnet (EVM L1). Native gas token is AVAX.
+    Avalanche,
 }
 
 impl SpotChain {
@@ -63,7 +69,10 @@ impl SpotChain {
             | Self::Ethereum
             | Self::Base
             | Self::Arc
-            | Self::HyperEvm => AddressFamily::Evm,
+            | Self::HyperEvm
+            | Self::Ink
+            | Self::Arbitrum
+            | Self::Avalanche => AddressFamily::Evm,
             Self::Starknet => AddressFamily::Starknet,
         }
     }

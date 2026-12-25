@@ -98,6 +98,8 @@ pub enum DepositAsset {
     Pusd,
     /// Hyperliquid's HYPE, Elysium's native gas token.
     Hype,
+    /// Avalanche C-Chain native gas token.
+    Avax,
 }
 
 /// What caused a wallet's balance to change.

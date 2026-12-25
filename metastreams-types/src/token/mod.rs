@@ -237,6 +237,14 @@ pub struct UiTokenWindowStats {
     pub buy_volume: UiMoney,
     /// Sell-side volume.
     pub sell_volume: UiMoney,
+    // The three window prices are specific to Metastreams. <https://docs.metastreams.io> gives
+    // their rules.
+    /// The open of the window's oldest live bucket; `null` while unknown.
+    pub open_price: Option<UiMoney>,
+    /// The highest accepted mark over the window's buckets, which the open can exceed; `null` while unknown.
+    pub high_price: Option<UiMoney>,
+    /// The lowest accepted mark over the window's buckets, which the open can be below; `null` while unknown.
+    pub low_price: Option<UiMoney>,
 }
 
 /// All-time trade volume and fee totals.
