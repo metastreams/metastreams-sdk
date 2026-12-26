@@ -100,6 +100,8 @@ pub enum DepositAsset {
     Hype,
     /// Avalanche C-Chain native gas token.
     Avax,
+    /// Monad native gas token.
+    Mon,
 }
 
 /// What caused a wallet's balance to change.

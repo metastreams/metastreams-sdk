@@ -187,7 +187,7 @@ pub struct UiCandleSeries {
     /// The cursor of this series' next, older page when `hasMore` is `true`; `null` on its last
     /// page.
     pub next_cursor: Option<String>,
-    /// Whether this series has older candles in the window.
+    /// Whether older candles can exist in the window. The next page can then be empty.
     pub has_more: bool,
 }
 

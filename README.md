@@ -42,6 +42,8 @@ async fn main() -> metastreams_sdk::Result<()> {
 }
 ```
 
+`chains()` lists each chain the API serves, with the newest block it has stored data from and when the chain produced that block. It drops a chain that this build of the SDK cannot read.
+
 ## Stream
 
 One socket carries many subscriptions. Each subscription is a `futures::Stream` of `Event`s: an `Update` that matches the filter, or an `Exit` when something the subscription matched leaves it. The stream sends no snapshot, so read the REST view after the subscribe returns.

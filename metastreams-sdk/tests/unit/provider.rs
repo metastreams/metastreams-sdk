@@ -7,6 +7,7 @@ use metastreams_types::error::ErrorCode;
 use metastreams_types::filter::TradeFilter;
 use metastreams_types::native_price::NativePricesQuery;
 use metastreams_types::order::{AmountKind, CreateOrder, OrderAmount, OrderStatus, OrderType};
+use metastreams_types::time::UnixMilliseconds;
 use metastreams_types::trade::{IdentityFeed, TradeSearch, WalletFilter};
 use reqwest::StatusCode;
 use serde_json::json;
@@ -105,6 +106,36 @@ async fn an_identity_read_without_chains_names_every_chain_this_build_knows() {
         .await;
 
     provider(&server).trades(&kol()).await.expect("page");
+}
+
+#[tokio::test]
+async fn the_chain_list_reads_a_block_a_null_and_an_older_answer_and_drops_an_unknown_chain() {
+    let evm = |chain: &str| json!({ "chain": chain, "displayName": chain, "evmChainId": 1, "nativeSymbol": "ETH" });
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/chains"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "chain": "solana", "displayName": "Solana", "evmChainId": null, "nativeSymbol": "SOL",
+              "lastProcessedBlock": 485_948_139, "lastProcessedBlockAt": 1_798_234_340_000_i64 },
+            { "chain": "base", "displayName": "Base", "evmChainId": 8453, "nativeSymbol": "ETH",
+              "lastProcessedBlock": null, "lastProcessedBlockAt": null },
+            evm("ethereum"),
+            evm("a_newer_chain"),
+        ])))
+        .mount(&server)
+        .await;
+
+    let chains = provider(&server).chains().await.expect("chains").into_iter();
+    let blocks: Vec<_> =
+        chains.map(|c| (c.chain, c.last_processed_block, c.last_processed_block_at)).collect();
+    assert_eq!(
+        blocks,
+        [
+            (SpotChain::Solana, Some(485_948_139), Some(UnixMilliseconds(1_798_234_340_000))),
+            (SpotChain::Base, None, None),
+            (SpotChain::Ethereum, None, None),
+        ]
+    );
 }
 
 #[tokio::test]

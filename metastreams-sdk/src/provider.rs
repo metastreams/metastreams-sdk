@@ -24,7 +24,7 @@ use uuid::Uuid;
 use metastreams_types::address::MultiChainAddress;
 use metastreams_types::balance::{UiWalletBalances, WalletBalancesQuery};
 use metastreams_types::candle::{CandleSeriesQuery, UiCandleSeries};
-use metastreams_types::chain::SpotChain;
+use metastreams_types::chain::{SpotChain, UiChain};
 use metastreams_types::connect::UiStreamConnection;
 use metastreams_types::discovery::{SpotPulseSubscriptionConfig, UiSpotPulseUpdate};
 use metastreams_types::launchpad::{LaunchpadsQuery, UiLaunchpads};
@@ -156,7 +156,7 @@ impl MetastreamsProvider {
         Ok(StreamConnection::spawn(socket))
     }
 
-    /// Opens a signer socket, `WS /v1/signer/stream`, with this provider's trading key. It receives
+    /// Opens a signer socket, `WS /v1/signer/stream`, with this provider's key. It receives
     /// the sign requests while the organization has no callback URL set.
     ///
     /// # Errors
@@ -262,6 +262,20 @@ impl MetastreamsProvider {
     pub async fn native_prices(&self, query: &NativePricesQuery) -> Result<Vec<UiNativePrice>> {
         let query = NativePricesQuery { chains: known_chains(&query.chains) };
         self.send(self.client.get(self.url("v1/native-prices")).query(&query)).await
+    }
+
+    /// Each chain the API serves, with its newest stored block, `GET /v1/chains`.
+    /// It drops a chain that this build cannot decode, such as one that a newer server adds.
+    #[instrument(skip(self))]
+    pub async fn chains(&self) -> Result<Vec<UiChain>> {
+        let chains: Vec<serde_json::Value> =
+            self.send(self.client.get(self.url("v1/chains"))).await?;
+        let known = |chain| {
+            serde_json::from_value(chain)
+                .inspect_err(|error| tracing::warn!(%error, "dropped an unreadable chain"))
+                .ok()
+        };
+        Ok(chains.into_iter().filter_map(known).collect())
     }
 
     /// One page of the named wallets' positions, `GET /v1/positions`.

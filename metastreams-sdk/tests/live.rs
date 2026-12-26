@@ -229,6 +229,11 @@ async fn every_wallet_and_board_read_answers() {
     let prices = provider.native_prices(&NativePricesQuery::default()).await.expect("prices");
     assert!(!prices.is_empty(), "no native prices");
 
+    let chains = provider.chains().await.expect("chains");
+    let solana = chains.iter().find(|c| c.chain == SpotChain::Solana).expect("Solana is served");
+    let block = (solana.last_processed_block.is_some(), solana.last_processed_block_at.is_some());
+    assert!(block.0 == block.1, "a chain's newest block and its time are null together");
+
     let query = LaunchpadsQuery { chains: None, period: LaunchpadPeriod::OneDay };
     let launchpads = provider.launchpads(&query).await.expect("launchpads");
     assert!(!launchpads.launchpads.is_empty(), "no launchpads");
