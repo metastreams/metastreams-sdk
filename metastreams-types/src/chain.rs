@@ -7,6 +7,7 @@ use strum::{Display, EnumIter, EnumString, IntoStaticStr};
 use utoipa::ToSchema;
 
 use crate::error::ErrorDetail;
+use crate::time::UnixMilliseconds;
 
 /// The chains the API serves spot data for.
 #[derive(
@@ -49,6 +50,12 @@ pub enum SpotChain {
     #[serde(rename = "hyper_evm")]
     #[strum(serialize = "hyper_evm")]
     HyperEvm,
+    /// Ink mainnet (Kraken's OP Stack L2). Native gas token is ETH.
+    Ink,
+    /// Arbitrum One mainnet (EVM L2). Native gas token is ETH.
+    Arbitrum,
+    /// Avalanche C-Chain mainnet (EVM L1). Native gas token is AVAX.
+    Avalanche,
 }
 
 impl SpotChain {
@@ -63,7 +70,10 @@ impl SpotChain {
             | Self::Ethereum
             | Self::Base
             | Self::Arc
-            | Self::HyperEvm => AddressFamily::Evm,
+            | Self::HyperEvm
+            | Self::Ink
+            | Self::Arbitrum
+            | Self::Avalanche => AddressFamily::Evm,
             Self::Starknet => AddressFamily::Starknet,
         }
     }
@@ -81,6 +91,17 @@ pub struct UiChain {
     pub evm_chain_id: Option<u64>,
     /// The ticker of the chain's gas token.
     pub native_symbol: String,
+    /// The newest block that the API has stored data from; on Solana, the slot.
+    ///
+    /// Data of that block and of earlier blocks can still be landing. So the value does not prove
+    /// that any data, such as a wallet's balance, is complete up to that block. The value can lag
+    /// the stored data by about 5 seconds, and it stands still while the API stops storing the
+    /// chain's data. `lastProcessedBlockAt` shows its age. A later request can answer an earlier
+    /// block, because servers can differ. `null` until the server first reads a block of the
+    /// chain. On Solana, that first read needs a stored native SOL transfer from the last day.
+    pub last_processed_block: Option<u64>,
+    /// When the chain produced `lastProcessedBlock`. `null` exactly when that field is.
+    pub last_processed_block_at: Option<UnixMilliseconds>,
 }
 
 /// The address scheme a chain's wallets and tokens share.

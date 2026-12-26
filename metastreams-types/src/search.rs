@@ -139,7 +139,7 @@ pub enum SearchSortDirection {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum UiAssetSearchHit {
-    /// A spot token: the object `GET /v1/tokens` answers.
+    /// A spot token in the shape of `GET /v1/tokens`, with the same fill for a wrapped gas token.
     SpotToken(Box<UiSpotToken>),
     /// A wallet.
     SpotWallet(UiSpotSearchWallet),

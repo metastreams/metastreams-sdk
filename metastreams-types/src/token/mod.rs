@@ -39,6 +39,11 @@ pub struct TokensQuery {
 }
 
 /// One token: its market state, decimals and supply. `GET /v1/tokens` answers an array of them.
+///
+/// `GET /v1/tokens`, `GET /v1/search` and `spot.tokens` fill some figures that the stored row of a
+/// wrapped gas token leaves empty. Wrapped SOL is such a token. `POST /v1/trending` and
+/// `GET /v1/rwa` send the stored row, and `POST /v1/discovery` sends a card cut from it. None of
+/// them fills a figure.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiSpotToken {
@@ -49,11 +54,15 @@ pub struct UiSpotToken {
     pub decimals: u8,
     /// Circulating supply: total supply minus burn-sink balances. A token whose supply no
     /// reading backs yet shows its first supply plus its mints, less its burns and the tokens
-    /// sent to a burn sink. Market cap and every holder percent use it.
+    /// sent to a burn sink. Market cap and every stored holder percent use it. `0` is unknown.
+    /// `GET /v1/tokens` answers SOL's own circulating supply for wrapped SOL. Any other wrapped
+    /// gas token answers its wrapper contract's supply.
     #[schema(value_type = Decimal, examples("300000000"))]
     pub supply: Decimal,
     /// Total supply as the token's `totalSupply()` states it, burn sinks included. While that
     /// is unknown or zero, the circulating `supply` instead; `null` only while that is zero too.
+    /// `GET /v1/tokens` answers SOL's own total supply for wrapped SOL, and `null` while its
+    /// source gives none.
     #[schema(value_type = Option<Decimal>, examples("1000000000"))]
     pub total_supply: Option<Decimal>,
     /// Fully diluted value: price × `totalSupply`. `null` only while `totalSupply` is `null`,
@@ -80,7 +89,12 @@ pub struct UiSpotPulseToken {
     /// The creator wallet's first inbound funding. Always present; its status says whether the
     /// lookup has settled.
     pub dev_funding: UiDevFunding,
-    /// Creation timestamp.
+    /// Tokens the creator has launched. `null` when no source has counted them.
+    pub dev_tokens_created: Option<u32>,
+    /// Tokens of the creator that migrated (graduated) off their launchpad. `null` when no
+    /// source has counted them.
+    pub dev_tokens_migrated: Option<u32>,
+    /// Creation timestamp; `0` while unknown.
     pub created_at: UnixMilliseconds,
     /// Launchpad the token launched through; `null` for non-launchpad tokens.
     pub launchpad: Option<String>,
@@ -106,9 +120,12 @@ pub struct UiSpotPulseToken {
     pub anchor_symbol: Option<String>,
     /// Current price.
     pub price: UiMoney,
-    /// Current market cap.
+    /// Current market cap: price × circulating supply; `0` while unknown. `GET /v1/tokens` uses
+    /// SOL's own supply for wrapped SOL, and the wrapper contract's for any other wrapped gas token.
     pub market_cap: UiMoney,
-    /// Current liquidity.
+    /// Current liquidity; `0` while unknown. For a wrapped gas token whose row holds no pool figure,
+    /// `GET /v1/tokens` sums the listed `pools`: up to 25 of the deepest that hold it on either side.
+    /// On some chains, it leaves out a pool whose trades do not support its stated depth.
     pub liquidity: UiMoney,
     /// All-time-high price and market cap.
     pub ath: UiTokenAth,
@@ -134,7 +151,8 @@ pub struct UiSpotPulseToken {
     #[schema(example = json!([{"kind": "mayhem_mode"}]))]
     pub annotations: Vec<TokenAnnotation>,
 
-    /// Last update timestamp.
+    /// Last update timestamp; `0` while unknown. Where a wrapped gas token's row holds none,
+    /// `GET /v1/tokens` answers when its native coin's USD price was last observed.
     pub updated_at: UnixMilliseconds,
 }
 
@@ -181,7 +199,9 @@ pub struct UiDevFunding {
     pub funded_at: Option<UnixMilliseconds>,
 }
 
-/// All-time-high price and market cap, each with the timestamp it was set.
+/// All-time-high price and market cap, each with the timestamp it was set. `0` is unknown.
+/// Where a wrapped gas token's row holds no high, `GET /v1/tokens` answers its native coin's
+/// highest `price`, with a `priceAt` of `0`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiTokenAth {
@@ -196,6 +216,12 @@ pub struct UiTokenAth {
 }
 
 /// Trade stats over a trailing window that ends now, not a calendar bucket.
+///
+/// For a wrapped gas token whose row holds no pool figure, `GET /v1/tokens` counts its pools
+/// against the chain's USDC, USDT and DAI, in every window but `30m`. Only an empty read of the
+/// chain's pair pools changes this. Then `24h.volume` sums up to 25 of the token's top pools.
+/// When that read holds pools, but none pairs the token, `24h.volume` is `0`. A figure of `0` can
+/// be unknown.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct UiTokenStats {
     /// Trailing 5 minutes.
@@ -232,6 +258,14 @@ pub struct UiTokenWindowStats {
     pub buy_volume: UiMoney,
     /// Sell-side volume.
     pub sell_volume: UiMoney,
+    // The three window prices are specific to Metastreams. <https://docs.metastreams.io> gives
+    // their rules.
+    /// The open of the window's oldest live bucket; `null` while unknown.
+    pub open_price: Option<UiMoney>,
+    /// The highest accepted mark over the window's buckets, which the open can exceed; `null` while unknown.
+    pub high_price: Option<UiMoney>,
+    /// The lowest accepted mark over the window's buckets, which the open can be below; `null` while unknown.
+    pub low_price: Option<UiMoney>,
 }
 
 /// All-time trade volume and fee totals.
@@ -362,6 +396,9 @@ pub struct UiTokenSecurity {
     /// Share of supply held by wallets a security source labels malicious, rug pullers included, 0-100.
     #[schema(value_type = Decimal, examples("2.0"))]
     pub rug_pct: Decimal,
+    /// Whether the flags prove a scam: an EVM honeypot, or a sell cut of 100%.
+    /// `false` does not prove the token is safe.
+    pub is_scam: bool,
 }
 
 /// Off-chain project metadata; every field nullable.

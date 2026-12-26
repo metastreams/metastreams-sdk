@@ -149,7 +149,7 @@ pub struct UiRwaToken {
     pub address: String,
     /// The issuer that mints the token, such as `xStocks` or `Ondo`.
     pub issuer: String,
-    /// The token as `GET /v1/tokens` serves it; `null` when no data on it exists yet.
+    /// The token, in the shape `GET /v1/tokens` answers; `null` when no data on it exists yet.
     pub token: Option<UiSpotToken>,
 }
 

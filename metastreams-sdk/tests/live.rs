@@ -133,6 +133,10 @@ async fn every_token_read_answers() {
     let tokens = provider.tokens(&query).await.expect("tokens");
     assert_eq!(tokens.len(), 1, "one token per chain in scope");
     assert_eq!(tokens[0].card.address.to_string(), token.to_string());
+    let day = &tokens[0].card.stats.h24;
+    if let (Some(high), Some(low)) = (&day.high_price, &day.low_price) {
+        assert!(high.native.0 >= low.native.0, "the window's high is below its low");
+    }
 
     let query = CandleSeriesQuery {
         tokens: vec![token.clone()],
@@ -148,6 +152,13 @@ async fn every_token_read_answers() {
     };
     let series = provider.ohlcv(&query).await.expect("ohlcv");
     assert!(series.iter().any(|series| !series.candles.is_empty()), "no candles");
+    let traded = series.iter().flat_map(|series| &series.candles).any(|c| c.buys + c.sells > 0);
+    assert!(traded, "no candle counts a trade");
+    let split = series.iter().flat_map(|series| &series.candles);
+    for candle in split {
+        let sides = (candle.buy_volume.is_some(), candle.sell_volume.is_some());
+        assert!(sides.0 == sides.1, "a candle's side volumes are null together");
+    }
 
     let search = TradeSearch {
         filter: TradeFilter {
@@ -217,6 +228,11 @@ async fn every_wallet_and_board_read_answers() {
 
     let prices = provider.native_prices(&NativePricesQuery::default()).await.expect("prices");
     assert!(!prices.is_empty(), "no native prices");
+
+    let chains = provider.chains().await.expect("chains");
+    let solana = chains.iter().find(|c| c.chain == SpotChain::Solana).expect("Solana is served");
+    let block = (solana.last_processed_block.is_some(), solana.last_processed_block_at.is_some());
+    assert!(block.0 == block.1, "a chain's newest block and its time are null together");
 
     let query = LaunchpadsQuery { chains: None, period: LaunchpadPeriod::OneDay };
     let launchpads = provider.launchpads(&query).await.expect("launchpads");
@@ -329,6 +345,8 @@ async fn every_busy_channel_sends_a_readable_update() {
 
     let trades = TradeFilter { chains: solana.clone(), ..TradeFilter::default() };
     first_update(stream.subscribe(&trades).await.expect("spot.trades")).await;
+    let throttled = stream.subscribe_throttled(&trades, Duration::from_millis(500)).await;
+    first_update(throttled.expect("throttled spot.trades")).await;
 
     let transfers = TransferFilter { chains: solana.clone(), ..TransferFilter::default() };
     first_update(stream.subscribe(&transfers).await.expect("spot.transfers")).await;

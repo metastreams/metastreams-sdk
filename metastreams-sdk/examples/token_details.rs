@@ -1,4 +1,4 @@
-//! Reads one token and prints its name, symbol, holder count and pools.
+//! Reads one token and prints its name, symbol, holder count, security, creator record and pools.
 //!
 //! `METASTREAMS_API_KEY=... cargo run -p metastreams-sdk --example token_details [address]`
 
@@ -25,6 +25,12 @@ async fn main() -> metastreams_sdk::Result<()> {
         let holders = &card.holders;
         let proven = if holders.count_proven { "every holder" } else { "a lower bound" };
         println!("{} holders ({proven})", holders.count);
+        let scam = if card.security.is_scam { "proven a scam" } else { "not proven a scam" };
+        println!("{scam}, {}% of supply held by flagged wallets", card.security.rug_pct);
+        if let Some(created) = card.dev_tokens_created {
+            let migrated = card.dev_tokens_migrated.map_or("?".to_owned(), |n| n.to_string());
+            println!("creator launched {created} tokens, {migrated} migrated");
+        }
         for pool in &card.pools {
             println!("  {pool:?}");
         }

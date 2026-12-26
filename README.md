@@ -15,7 +15,7 @@ The crates are not on crates.io yet. Take them as a git dependency pinned to a t
 
 ```toml
 [dependencies]
-metastreams-sdk = { git = "https://github.com/metastreams/metastreams-sdk", tag = "v0.8.0" }
+metastreams-sdk = { git = "https://github.com/metastreams/metastreams-sdk", tag = "v0.9.0" }
 tokio           = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -42,6 +42,8 @@ async fn main() -> metastreams_sdk::Result<()> {
 }
 ```
 
+`chains()` lists each chain the API serves, with the newest block it has stored data from and when the chain produced that block. It drops a chain that this build of the SDK cannot read.
+
 ## Stream
 
 One socket carries many subscriptions. Each subscription is a `futures::Stream` of `Event`s: an `Update` that matches the filter, or an `Exit` when something the subscription matched leaves it. The stream sends no snapshot, so read the REST view after the subscribe returns.
@@ -66,6 +68,8 @@ async fn main() -> metastreams_sdk::Result<()> {
     Ok(())
 }
 ```
+
+`subscribe_throttled` asks the server to pace a `spot.trades`, `spot.candles` or `spot.tokens` subscription.
 
 ### Routes
 
