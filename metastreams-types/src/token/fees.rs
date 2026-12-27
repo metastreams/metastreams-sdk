@@ -10,6 +10,8 @@ use crate::decimal::Decimal;
 #[serde(rename_all = "camelCase")]
 pub struct UiTokenTradeFees {
     /// What a buy costs in total, in basis points — every layer below, summed.
+    /// `null` beside a stated tax means that the pool's fee is not known. The listed fees are
+    /// then only part of the total. `null` never means that a buy is free.
     #[schema(value_type = Option<u16>, example = 25)]
     pub total_buy_bps: Option<u16>,
     /// What a sell costs in total, in basis points; see `totalBuyBps`.

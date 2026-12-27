@@ -29,7 +29,8 @@ pub struct PortfolioQuery {
     #[param(value_type = Option<String>, example = "stats,trading")]
     pub include: Option<Vec<PortfolioInclude>>,
     /// Drop open positions whose token liquidity is below the low-liquidity floor, or not known.
-    /// A position in a stablecoin that a balance row can hold never drops.
+    /// A position in a stablecoin that a balance row can hold never drops. Neither does one in the
+    /// chain's wrapped gas token.
     #[serde(default)]
     #[param(default = false)]
     pub hide_low_liquidity: bool,

@@ -7,7 +7,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::address::MultiChainAddress;
-use crate::chain::SpotChain;
+use crate::chain::{SpotChain, de};
 use crate::decimal::Decimal;
 use crate::schema::{enum_values, open_enumeration};
 use crate::time::UnixMilliseconds;
@@ -98,6 +98,7 @@ pub struct CreateOrder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side: Option<OrderSide>,
     /// The chain the order trades on.
+    #[serde(deserialize_with = "de::order_body")]
     pub chain: SpotChain,
     /// The wallet that trades and signs.
     #[schema(value_type = String)]
@@ -142,6 +143,7 @@ pub struct CreateOrder {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CrossChainInput {
     /// The chain the recipient receives on. It is not the order's `chain`.
+    #[serde(deserialize_with = "de::order_body")]
     pub destination_chain: SpotChain,
     /// The token the recipient receives.
     #[schema(value_type = String)]
@@ -468,7 +470,7 @@ pub struct OrdersQuery {
     /// `open`, or `closed` for every other status. Absent reads both.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<OrderLifecycle>,
-    /// Orders per page, 1 to 100; 50 when absent.
+    /// Orders per page, clamped to 1-100; 50 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[param(minimum = 1, maximum = 100)]
     pub limit: Option<u32>,

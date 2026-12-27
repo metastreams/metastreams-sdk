@@ -58,19 +58,25 @@ fn order(status: &str) -> serde_json::Value {
     })
 }
 
+/// The slugs that a read without chains sends.
+fn default_chains() -> Vec<String> {
+    let slugs = SpotChain::iter().map(|chain| chain.to_string());
+    slugs.filter(|slug| slug != "monad").collect()
+}
+
 fn provider(server: &MockServer) -> MetastreamsProvider {
     MetastreamsProvider::new_with_base_url(KEY, &server.uri()).expect("provider")
 }
 
 #[tokio::test]
 async fn a_token_trades_read_sends_the_key_its_tokens_and_its_flags() {
-    let every_chain: Vec<String> = SpotChain::iter().map(|chain| chain.to_string()).collect();
+    let default_chains = default_chains();
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/trades"))
         .and(header("authorization", format!("Bearer {KEY}")))
         .and(body_json(json!({
-            "filter": { "chains": every_chain, "tokens": [MINT], "flags": ["bundler", "pro_trader"] },
+            "filter": { "chains": default_chains, "tokens": [MINT], "flags": ["bundler", "pro_trader"] },
             "limit": 50,
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(empty_page()))
@@ -94,12 +100,12 @@ async fn a_token_trades_read_sends_the_key_its_tokens_and_its_flags() {
 }
 
 #[tokio::test]
-async fn an_identity_read_without_chains_names_every_chain_this_build_knows() {
-    let every_chain: Vec<String> = SpotChain::iter().map(|chain| chain.to_string()).collect();
+async fn an_identity_read_without_chains_names_every_chain_but_monad() {
+    let default_chains = default_chains();
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/trades"))
-        .and(body_json(json!({ "filter": { "chains": every_chain, "identities": ["kol"] } })))
+        .and(body_json(json!({ "filter": { "chains": default_chains, "identities": ["kol"] } })))
         .respond_with(ResponseTemplate::new(200).set_body_json(empty_page()))
         .expect(1)
         .mount(&server)
@@ -139,12 +145,12 @@ async fn the_chain_list_reads_a_block_a_null_and_an_older_answer_and_drops_an_un
 }
 
 #[tokio::test]
-async fn a_native_prices_read_names_every_chain_this_build_knows_and_reads_a_price() {
-    let every_chain: Vec<String> = SpotChain::iter().map(|chain| chain.to_string()).collect();
+async fn a_native_prices_read_names_every_chain_but_monad_and_reads_a_price() {
+    let default_chains = default_chains();
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/native-prices"))
-        .and(query_param("chains", every_chain.join(",")))
+        .and(query_param("chains", default_chains.join(",")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
             "chain": "solana",
             "asset": "SOL",

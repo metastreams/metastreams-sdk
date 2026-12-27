@@ -8,6 +8,7 @@ pub mod graduation;
 pub mod holders;
 pub mod platform;
 pub mod pool;
+pub mod traders;
 
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -36,6 +37,21 @@ pub struct TokensQuery {
     #[serde(default, with = "crate::csv::chains", skip_serializing_if = "Option::is_none")]
     #[param(value_type = Option<String>, example = "solana,bsc")]
     pub chains: Option<Vec<SpotChain>>,
+    /// `true` leaves wash trades out of `stats` and out of each pool's 24-hour volume. A wallet
+    /// that trades a pool against itself makes wash trades. `false` when absent. Prices, holders
+    /// and `totals` never change.
+    /// Known tokens and tokenized stocks always keep their whole volume.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[param(example = false)]
+    pub exclude_wash: Option<bool>,
+}
+
+impl TokensQuery {
+    /// The query for `tokens` on `chain` alone, with whole volumes.
+    #[must_use]
+    pub fn on(chain: SpotChain, tokens: Vec<MultiChainAddress>) -> Self {
+        Self { tokens, chains: Some(vec![chain]), exclude_wash: None }
+    }
 }
 
 /// One token: its market state, decimals and supply. `GET /v1/tokens` answers an array of them.
@@ -218,10 +234,11 @@ pub struct UiTokenAth {
 /// Trade stats over a trailing window that ends now, not a calendar bucket.
 ///
 /// For a wrapped gas token whose row holds no pool figure, `GET /v1/tokens` counts its pools
-/// against the chain's USDC, USDT and DAI, in every window but `30m`. Only an empty read of the
-/// chain's pair pools changes this. Then `24h.volume` sums up to 25 of the token's top pools.
-/// When that read holds pools, but none pairs the token, `24h.volume` is `0`. A figure of `0` can
-/// be unknown.
+/// against the chain's USDC, USDT and DAI, in every window but `30m`. Where the chain's list of
+/// these coins is empty, each of these windows sums up to 25 of the token's top pools.
+/// On another chain, only `24h.volume` holds that sum while no pair pool is read.
+/// When a read holds pair pools, but none pairs the token, `24h.volume` is `0`. A figure of `0`
+/// can be unknown.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct UiTokenStats {
     /// Trailing 5 minutes.
@@ -373,7 +390,7 @@ pub struct UiTokenSecurity {
     #[schema(value_type = Option<u16>, example = 250)]
     pub transfer_fee_bps: Option<u16>,
     /// What a buy costs in total, in basis points — every fee layer the token's venue charges,
-    /// summed. `null` when no source states a rate.
+    /// summed. `null` when no source states a rate, or when the pool's fee is not known.
     #[schema(value_type = Option<u16>, example = 100)]
     pub total_buy_bps: Option<u16>,
     /// What a sell costs in total, in basis points; see `totalBuyBps`.

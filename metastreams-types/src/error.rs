@@ -1,7 +1,6 @@
 //! The error body every refusal carries, and the code registry it names.
 
 use serde::{Deserialize, Serialize};
-use strum::IntoEnumIterator;
 use utoipa::ToSchema;
 
 use crate::chain::SpotChain;
@@ -167,7 +166,7 @@ impl ErrorDetail {
     #[must_use]
     pub fn unsupported_chain(slug: &str) -> Self {
         let slug = echoed(slug);
-        let supported: Vec<String> = SpotChain::iter().map(|chain| chain.to_string()).collect();
+        let supported: Vec<String> = SpotChain::served().map(|chain| chain.to_string()).collect();
         Self {
             code: ErrorCode::UnsupportedChain,
             message: format!(

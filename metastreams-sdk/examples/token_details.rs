@@ -17,7 +17,7 @@ async fn main() -> metastreams_sdk::Result<()> {
         .expect("a Solana or EVM address");
 
     let provider = MetastreamsProvider::new(key)?;
-    let query = TokensQuery { tokens: vec![address], chains: Some(vec![SpotChain::Solana]) };
+    let query = TokensQuery::on(SpotChain::Solana, vec![address]);
     for token in provider.tokens(&query).await? {
         let card = &token.card;
         println!("{} ({}) on {}", card.name, card.symbol, card.chain);

@@ -34,6 +34,7 @@ use metastreams_sdk::types::stream::{
 use metastreams_sdk::types::thesis::TokenThesesQuery;
 use metastreams_sdk::types::token::TokensQuery;
 use metastreams_sdk::types::token::holders::HolderSeriesQuery;
+use metastreams_sdk::types::token::traders::{TraderSeriesQuery, TraderWindow};
 use metastreams_sdk::types::trade::{IdentityFeed, TradeSearch};
 use metastreams_sdk::types::trending::SpotTrendingFilter;
 use metastreams_sdk::types::x::XPostsFilter;
@@ -67,6 +68,7 @@ async fn sample(provider: &MetastreamsProvider) -> Sample {
         window: TrendingWindow::OneHour,
         limit: Some(5),
         filters: None,
+        exclude_wash: None,
     };
     let board = provider.trending_board(&request).await.expect("trending board");
     let top = board.first().expect("a trending token");
@@ -129,7 +131,11 @@ async fn every_token_read_answers() {
 
     let solana = Some(vec![chain]);
 
-    let query = TokensQuery { tokens: vec![token.clone()], chains: solana.clone() };
+    let query = TokensQuery::on(chain, vec![token.clone()]);
+    provider
+        .tokens(&TokensQuery { exclude_wash: Some(true), ..query.clone() })
+        .await
+        .expect("tokens");
     let tokens = provider.tokens(&query).await.expect("tokens");
     assert_eq!(tokens.len(), 1, "one token per chain in scope");
     assert_eq!(tokens[0].card.address.to_string(), token.to_string());
@@ -174,7 +180,7 @@ async fn every_token_read_answers() {
 
     let query = HolderSeriesQuery {
         tokens: vec![token.clone()],
-        chains: solana,
+        chains: solana.clone(),
         limit: Some(5),
         flags: None,
         period: None,
@@ -183,7 +189,18 @@ async fn every_token_read_answers() {
     let holders = provider.holders(&query).await.expect("holders");
     assert!(holders.iter().any(|series| !series.holders.is_empty()), "no holders");
 
-    let query = AssetSearchQuery::new(token.to_string());
+    let query = TraderSeriesQuery {
+        tokens: vec![token.clone()],
+        chains: solana,
+        window: TraderWindow::OneDay,
+        limit: Some(5),
+        cursor: None,
+    };
+    let traders = provider.traders(&query).await.expect("traders");
+    assert!(traders.iter().all(|series| series.chain == chain), "a series off the scope");
+
+    let query =
+        AssetSearchQuery { exclude_wash: Some(true), ..AssetSearchQuery::new(token.to_string()) };
     let hits = provider.asset_search(&query).await.expect("search");
     assert!(!hits.is_empty(), "no hit for a pasted token address");
 
@@ -250,6 +267,7 @@ async fn every_wallet_and_board_read_answers() {
         new_pairs: column.clone(),
         graduating: column.clone(),
         graduated: column,
+        exclude_wash: Some(true),
     };
     let board = provider.discovery_board(&request).await.expect("discovery");
     assert!(!board.is_empty(), "no discovery columns");
@@ -260,6 +278,7 @@ async fn every_wallet_and_board_read_answers() {
             window,
             limit: Some(5),
             filters: None,
+            exclude_wash: Some(true),
         };
         let board = provider.trending_board(&request).await.expect("trending");
         assert!(!board.is_empty(), "an empty {window:?} board");
@@ -377,6 +396,7 @@ async fn every_busy_channel_sends_a_readable_update() {
         window: TrendingWindow::OneHour,
         limit: Some(5),
         filters: None,
+        exclude_wash: None,
     };
     first_update(stream.subscribe(&trending).await.expect("spot.trending")).await;
 

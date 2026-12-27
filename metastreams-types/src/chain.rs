@@ -2,14 +2,21 @@
 //!
 //! A slug outside the set answers the typed `UNSUPPORTED_CHAIN`, not serde's own text.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::{Deserialize, Serialize};
-use strum::{Display, EnumIter, EnumString, IntoStaticStr};
+use strum::{Display, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 use utoipa::ToSchema;
 
 use crate::error::ErrorDetail;
 use crate::time::UnixMilliseconds;
 
-/// The chains the API serves spot data for.
+/// Whether this process treats Monad as a chain that does not exist.
+///
+/// The API server sets it once at start. The SDK never sets it.
+static MONAD_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// The chains the API serves spot data for. A process can hide one ([`SpotChain::is_served`]).
 #[derive(
     Debug,
     Clone,
@@ -56,9 +63,27 @@ pub enum SpotChain {
     Arbitrum,
     /// Avalanche C-Chain mainnet (EVM L1). Native gas token is AVAX.
     Avalanche,
+    /// Monad mainnet (EVM L1). Native gas token is MON.
+    Monad,
 }
 
 impl SpotChain {
+    /// Hides Monad for the rest of the process.
+    pub fn hide_monad() {
+        MONAD_HIDDEN.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether this process serves the chain. A hidden chain is an unknown chain.
+    #[must_use]
+    pub fn is_served(self) -> bool {
+        self != Self::Monad || !MONAD_HIDDEN.load(Ordering::Relaxed)
+    }
+
+    /// Each chain this process serves.
+    pub fn served() -> impl Iterator<Item = Self> {
+        Self::iter().filter(|chain| chain.is_served())
+    }
+
     /// The address family the chain's wallets and tokens use.
     #[must_use]
     pub fn address_family(&self) -> AddressFamily {
@@ -73,7 +98,8 @@ impl SpotChain {
             | Self::HyperEvm
             | Self::Ink
             | Self::Arbitrum
-            | Self::Avalanche => AddressFamily::Evm,
+            | Self::Avalanche
+            | Self::Monad => AddressFamily::Evm,
             Self::Starknet => AddressFamily::Starknet,
         }
     }
@@ -154,12 +180,17 @@ pub enum AnchorToken {
 }
 
 /// The chain `slug` names. Case-sensitive, with no aliases, so one spelling names each chain.
+/// A hidden chain is an unknown slug.
 pub fn parse(slug: &str) -> Result<SpotChain, ErrorDetail> {
-    slug.parse().map_err(|_| ErrorDetail::unsupported_chain(slug))
+    slug.parse()
+        .ok()
+        .filter(|chain: &SpotChain| chain.is_served())
+        .ok_or_else(|| ErrorDetail::unsupported_chain(slug))
 }
 
 /// `#[serde(deserialize_with)]` helpers that refuse an unknown slug with `UNSUPPORTED_CHAIN`.
 pub mod de {
+    use serde::de::Error as _;
     use serde::{Deserialize, Deserializer};
 
     use super::SpotChain;
@@ -169,6 +200,12 @@ pub mod de {
     /// One slug.
     pub fn required<'de, D: Deserializer<'de>>(d: D) -> Result<SpotChain, D::Error> {
         parse(&String::deserialize(d)?)
+    }
+
+    /// One slug of an order body. An unknown slug is a `VALIDATION_ERROR` on its field.
+    pub fn order_body<'de, D: Deserializer<'de>>(d: D) -> Result<SpotChain, D::Error> {
+        let chain = SpotChain::deserialize(d)?;
+        if chain.is_served() { Ok(chain) } else { Err(D::Error::custom("unknown chain")) }
     }
 
     /// An optional slug. Pair it with `#[serde(default)]`.

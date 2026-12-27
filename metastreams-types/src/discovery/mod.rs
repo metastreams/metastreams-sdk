@@ -34,6 +34,12 @@ pub struct SpotPulseSubscriptionConfig {
     /// Graduated column; omitted means not requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graduated: Option<SpotPulseColumnConfig>,
+    /// `true` leaves wash trades out of the volumes and trade counts that each column filters on,
+    /// ranks by and shows.
+    /// A wallet that trades a pool against itself makes wash trades. Known tokens and tokenized
+    /// stocks keep their whole volume. `false` when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude_wash: Option<bool>,
 }
 
 impl SpotPulseSubscriptionConfig {

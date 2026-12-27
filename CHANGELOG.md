@@ -2,9 +2,13 @@
 
 All notable changes to the two crates in this repository. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both crates share one version.
 
-## 0.9.0 - 2026-12-26
+## 0.9.0 - 2026-12-27
 
 ### Breaking
+
+- `SpotChain::Monad` (`monad`, gas token MON), in the EVM address family. A `match` on `SpotChain` needs the new arm.
+- `exclude_wash: Option<bool>` on `TokensQuery`, `AssetSearchQuery`, `SpotTrendingFilter`, `SpotPulseSubscriptionConfig` and `TokenFilter`. `Some(true)` leaves wash trades, a wallet trading a pool against itself, out of the volumes and trade counts the read filters on, ranks by and shows. Known tokens and tokenized stocks keep their whole volume. A struct literal of each needs the new field; `TokensQuery::on` builds the common tokens query.
+- `TokenFilter::validate` refuses `excludeWash` on a token filter that another channel nests, such as the `token` of a `TradeFilter`. Only `spot.tokens` takes it.
 
 - `SpotChain::Ink` (`ink`, gas token ETH), `SpotChain::Arbitrum` (`arbitrum`, gas token ETH) and `SpotChain::Avalanche` (`avalanche`, gas token AVAX), all in the EVM address family. A `match` on `SpotChain` needs the new arms.
 - `DepositAsset::Avax` (`AVAX`), Avalanche C-Chain's gas token. A `match` on `DepositAsset` needs the new arm.
@@ -22,11 +26,22 @@ All notable changes to the two crates in this repository. The format follows [Ke
 
 - `TradeFilter` is `Throttled`, so `StreamConnection::subscribe_throttled` paces a `spot.trades` subscription.
 - `MetastreamsProvider::chains` (`GET /v1/chains`) lists each chain the API serves as a `UiChain`. It drops, and logs a warning for, a chain that this build cannot read, such as one a newer server adds.
+- `MetastreamsProvider::traders` (`GET /v1/traders`) reads one token's traders over `1d`, `7d` or `30d`, largest realized profit first, as `UiTraderSeries` pages of `UiSpotTrader`. The new `token::traders` module holds `TraderSeriesQuery`, `TraderWindow` and the response types.
+- `TokensQuery::on(chain, tokens)`, the tokens query for one chain with whole volumes.
+- `SpotChain::is_served`, `SpotChain::served` and `SpotChain::hide_monad`, which let a server process hide Monad. A hidden chain parses as an unknown slug. The SDK never hides it.
+- `chain::de::order_body`, the parse of an order body's chain: a hidden chain is a `VALIDATION_ERROR` on its field.
+- `TokenFilter::MAX_VENUE_NAMES` (1000), the bound of a launchpad or venue list (`protocols`, `launchpads`, `dexes`, `graduatedToDexes`) in a stream filter.
 
 ### Changed
 
 - `UiTokenPool` equality ignores `unpriced` and `price`.
-- A REST read that names no chains now sends `ink`, `arbitrum` and `avalanche` too, because it names every chain the build knows.
+- A REST read that names no chains now sends `ink`, `arbitrum` and `avalanche` too: it names every chain the build knows except `monad`, because a server that hides Monad refuses it. Name `SpotChain::Monad` to read Monad.
+- A stream filter takes up to 1000 launchpad or venue names per list, up from 100. Every other list keeps its bound of 100.
+- `UNSUPPORTED_CHAIN` lists only the chains the process serves.
+- `PortfolioQuery.hide_low_liquidity` and `PositionsQuery.hide_low_liquidity` document that they never drop a position in the chain's wrapped gas token. `PositionsQuery` also drops a position whose liquidity is not known.
+- `UiTokenTradeFees.total_buy_bps` and `UiTokenSecurity.total_buy_bps` document that `null` beside a stated tax means the pool's fee is not known, never that a buy is free.
+- `UiTokenStats` documents the wrapped gas token's window sums on a chain with no listed stablecoins.
+- `OrdersQuery.limit` documents that the server clamps it to 1-100.
 - `TraderSource::NetPayer` documents that it also marks the owner the venue's log states for an order another account fills. `TraderSource::NetReceiver` documents that it also marks the receiver the venue's log states for an order a contract owns and another account fills.
 - `UiSpotTrade` documents the new netting rule: on EVM chains, a route from one non-quote token to another now nets into two trades, a sell of the start token and a buy of the end token, each missing when its price is unknown. On Starknet such a route still gives no trade, and a route that ends in its start token does not net.
 - `UiCandle` documents that `buys` and `sells` count trade legs, and that they are `0` or partial in a bucket without a measured buy/sell split.

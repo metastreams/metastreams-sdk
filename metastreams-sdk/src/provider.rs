@@ -38,6 +38,7 @@ use metastreams_types::session::{CreateSessionTokenRequest, UiSessionToken};
 use metastreams_types::signer::{SetSigner, SignerSettings};
 use metastreams_types::thesis::{TokenThesesQuery, UiTokenTheses};
 use metastreams_types::token::holders::{HolderSeriesQuery, UiHolderSeries};
+use metastreams_types::token::traders::{TraderSeriesQuery, UiTraderSeries};
 use metastreams_types::token::{TokensQuery, UiSpotToken};
 use metastreams_types::trade::{TradeSearch, UiSpotTrades};
 use metastreams_types::trending::{SpotTrendingFilter, UiSpotTrendingDelta};
@@ -219,7 +220,7 @@ impl MetastreamsProvider {
     pub async fn trades(&self, search: &TradeSearch) -> Result<UiSpotTrades> {
         let mut search = search.clone();
         if search.filter.chains.is_empty() {
-            search.filter.chains = SpotChain::iter().collect();
+            search.filter.chains = default_chains();
         }
         self.send(self.client.post(self.url("v1/trades")).json(&search)).await
     }
@@ -229,6 +230,13 @@ impl MetastreamsProvider {
     pub async fn holders(&self, query: &HolderSeriesQuery) -> Result<Vec<UiHolderSeries>> {
         let query = HolderSeriesQuery { chains: known_chains(&query.chains), ..query.clone() };
         self.send(self.client.get(self.url("v1/holders")).query(&query)).await
+    }
+
+    /// One token's traders over a window, largest realized profit first, `GET /v1/traders`.
+    #[instrument(skip(self))]
+    pub async fn traders(&self, query: &TraderSeriesQuery) -> Result<Vec<UiTraderSeries>> {
+        let query = TraderSeriesQuery { chains: known_chains(&query.chains), ..query.clone() };
+        self.send(self.client.get(self.url("v1/traders")).query(&query)).await
     }
 
     /// One page of a token's theses, `GET /v1/tokens/{chain}/{address}/theses`.
@@ -462,10 +470,15 @@ fn refuses_every_path(error: &MetastreamsError) -> bool {
     }
 }
 
-/// The scope a query sends: its own, else every chain this build knows.
+/// The scope a query sends: its own, else [`default_chains`].
 /// The server's default scope can hold a chain this build cannot decode.
 fn known_chains(chains: &Option<Vec<SpotChain>>) -> Option<Vec<SpotChain>> {
-    Some(chains.clone().unwrap_or_else(|| SpotChain::iter().collect()))
+    Some(chains.clone().unwrap_or_else(default_chains))
+}
+
+/// Each chain this build knows, except Monad. A server that hides Monad refuses it.
+fn default_chains() -> Vec<SpotChain> {
+    SpotChain::iter().filter(|chain| *chain != SpotChain::Monad).collect()
 }
 
 /// TLS on the public web roots with its own crypto provider, not a process-wide one.

@@ -33,7 +33,7 @@ use metastreams_sdk::{MetastreamsProvider, MultiChainAddress, SpotChain};
 async fn main() -> metastreams_sdk::Result<()> {
     let provider = MetastreamsProvider::new(std::env::var("METASTREAMS_API_KEY").unwrap())?;
     let usdc: MultiChainAddress = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v".parse().unwrap();
-    let query = TokensQuery { tokens: vec![usdc], chains: Some(vec![SpotChain::Solana]) };
+    let query = TokensQuery::on(SpotChain::Solana, vec![usdc]);
     for token in provider.tokens(&query).await? {
         let card = &token.card;
         println!("{} ({}) has {} pools on {}", card.name, card.symbol, card.pools.len(), card.chain);
@@ -43,6 +43,8 @@ async fn main() -> metastreams_sdk::Result<()> {
 ```
 
 `chains()` lists each chain the API serves, with the newest block it has stored data from and when the chain produced that block. It drops a chain that this build of the SDK cannot read.
+
+A read that names no chains sends every chain this build knows except Monad, because a server that hides Monad refuses it. Name `SpotChain::Monad` to read it. `excludeWash` on the tokens, search, trending and discovery reads, and on a `spot.tokens` filter, leaves wash trades out of volumes and trade counts.
 
 ## Stream
 
