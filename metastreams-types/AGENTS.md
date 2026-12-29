@@ -31,6 +31,7 @@ Read <https://docs.metastreams.io> before changing anything here — every type 
 | `signer.rs` | The signer settings with the treasury list, the sign request with its unsigned transaction and deposit purpose, the signed answer, and the signer socket's frames |
 | `launchpad.rs` | The launchpads read: its query and `LaunchpadPeriod`, and each launchpad's launches, graduations and USD volume bars |
 | `rwa.rs` | The RWA read: its query, its page, each underlying with its tokens and HIP-3 perp markets as `UiHyperliquidFundingRate`, and the open `AssetClass` |
+| `perps.rs` | The Hyperliquid perps reads: each query with its window and side enums, the market and wallet fills pages, the liquidations page, summary, history and series, the funding bias, the funding heatmap and the market context |
 | `x.rs` | The X read and the `x.posts` channel: `UiXPost` and its parts, the page, `XQuery`, `XAuthor` and `XPostsFilter` |
 | `connect.rs` | `UiStreamConnection`, the direct stream URL and the token `POST /v1/stream/connect` answers |
 | `session.rs` | The session-token mint: its request body, and the token it answers |

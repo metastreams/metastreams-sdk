@@ -270,7 +270,7 @@ pub struct OrderSwap {
     /// What the swap is to its order.
     #[schema(schema_with = open_swap_leg)]
     pub leg: SwapLeg,
-    /// The chain the swap ran on. It is the order's `chain`, except on a release.
+    /// The chain the swap ran on. It is the order's `chain`.
     pub chain: SpotChain,
     /// The transaction that was sent. `null` when none was.
     pub signature: Option<String>,
@@ -282,7 +282,7 @@ pub struct OrderSwap {
     pub amount_out: Option<Decimal>,
     /// Why the swap did not fill. `null` on a filled swap.
     pub failure: Option<SwapFailure>,
-    /// When the server learned the swap's result.
+    /// When the swap ended.
     pub ended_at: UnixMilliseconds,
 }
 
@@ -334,7 +334,7 @@ pub struct Order {
     pub swaps: Vec<OrderSwap>,
     /// The destination side of a `crossChainSwap`. `null` on every other type.
     pub cross_chain: Option<CrossChain>,
-    /// When the server took the order.
+    /// When the order was placed.
     pub created_at: UnixMilliseconds,
     /// When the order last changed.
     pub updated_at: UnixMilliseconds,

@@ -38,9 +38,11 @@ pub struct TokensQuery {
     #[param(value_type = Option<String>, example = "solana,bsc")]
     pub chains: Option<Vec<SpotChain>>,
     /// `true` leaves wash trades out of `stats` and out of each pool's 24-hour volume. A wallet
-    /// that trades a pool against itself makes wash trades. `false` when absent. Prices, holders
-    /// and `totals` never change.
-    /// Known tokens and tokenized stocks always keep their whole volume.
+    /// that trades a pool against itself makes wash trades. So does a transaction that buys and
+    /// sells the same amount of a token. Across pools, such a transaction leaves `stats` but not
+    /// the pools. So the pools can add up to more than `stats`. For known tokens and tokenized
+    /// stocks, only these transactions across pools leave. Prices, holders and `totals` never
+    /// change. `false` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[param(example = false)]
     pub exclude_wash: Option<bool>,

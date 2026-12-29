@@ -2,12 +2,12 @@
 
 All notable changes to the two crates in this repository. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both crates share one version.
 
-## 0.9.0 - 2026-12-27
+## 0.9.0 - 2026-12-29
 
 ### Breaking
 
 - `SpotChain::Monad` (`monad`, gas token MON), in the EVM address family. A `match` on `SpotChain` needs the new arm.
-- `exclude_wash: Option<bool>` on `TokensQuery`, `AssetSearchQuery`, `SpotTrendingFilter`, `SpotPulseSubscriptionConfig` and `TokenFilter`. `Some(true)` leaves wash trades, a wallet trading a pool against itself, out of the volumes and trade counts the read filters on, ranks by and shows. Known tokens and tokenized stocks keep their whole volume. A struct literal of each needs the new field; `TokensQuery::on` builds the common tokens query.
+- `exclude_wash: Option<bool>` on `TokensQuery`, `AssetSearchQuery`, `SpotTrendingFilter`, `SpotPulseSubscriptionConfig` and `TokenFilter`. `Some(true)` leaves wash trades out of the volumes and trade counts the read filters on, ranks by and shows. A wash trade is a wallet trading a pool against itself, or a transaction that buys and sells the same amount of a token. For known tokens and tokenized stocks, only such a transaction across pools counts. On `TokensQuery`, a cross-pool transaction leaves `stats` but not the pools, so the pools can add up to more than `stats`. A struct literal of each needs the new field; `TokensQuery::on` builds the common tokens query.
 - `TokenFilter::validate` refuses `excludeWash` on a token filter that another channel nests, such as the `token` of a `TradeFilter`. Only `spot.tokens` takes it.
 
 - `SpotChain::Ink` (`ink`, gas token ETH), `SpotChain::Arbitrum` (`arbitrum`, gas token ETH) and `SpotChain::Avalanche` (`avalanche`, gas token AVAX), all in the EVM address family. A `match` on `SpotChain` needs the new arms.
@@ -20,6 +20,7 @@ All notable changes to the two crates in this repository. The format follows [Ke
 - `UiPlatform::PumpApp` (`pumpApp`, `platform_name` `pump`): trades placed in the pump.fun app, not on its launchpad. A `match` on `UiPlatform` needs the new arm.
 - `UiTokenPool.unpriced` and `UiTokenPool.price`, the pool's own price of the token. Neither is on the wire, so a pool the SDK reads holds `false` and `None`. A struct literal of `UiTokenPool` needs both fields.
 - `DepositAsset::Mon` (`MON`), Monad's gas token. A `match` on `DepositAsset` needs the new arm.
+- `DepositAsset::Okb` (`OKB`), X Layer's gas token. A `match` on `DepositAsset` needs the new arm.
 - `UiChain.last_processed_block` and `last_processed_block_at`: the newest block (on Solana, the slot) the API has stored data from, and when the chain produced it. Both are `null` until the server first reads a block of the chain, and a chain without them reads as `None`. The block does not prove that any data is complete up to it. A struct literal of `UiChain` needs the new fields.
 
 ### Added
@@ -30,6 +31,7 @@ All notable changes to the two crates in this repository. The format follows [Ke
 - `TokensQuery::on(chain, tokens)`, the tokens query for one chain with whole volumes.
 - `SpotChain::is_served`, `SpotChain::served` and `SpotChain::hide_monad`, which let a server process hide Monad. A hidden chain parses as an unknown slug. The SDK never hides it.
 - `chain::de::order_body`, the parse of an order body's chain: a hidden chain is a `VALIDATION_ERROR` on its field.
+- The `perps` module in `metastreams-types`: the wire types of the Hyperliquid perps reads under `/v1/perps`. It holds the queries (`PerpsFundingBiasQuery`, `PerpsMarketContextQuery`, `PerpsFundingHistoryQuery`, `PerpsFillsQuery`, `PerpsWalletFillsQuery`, `PerpsLiquidationsQuery`, `PerpsLiquidationSummaryQuery`, `PerpsLiquidationSeriesQuery`), their windows and sides, and the responses: market trades, wallet fills, liquidations and their summary, daily history and series, the funding bias, the funding heatmap and the market context. `MetastreamsProvider` has no method for these reads yet.
 - `TokenFilter::MAX_VENUE_NAMES` (1000), the bound of a launchpad or venue list (`protocols`, `launchpads`, `dexes`, `graduatedToDexes`) in a stream filter.
 
 ### Changed

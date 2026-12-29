@@ -60,8 +60,9 @@ pub struct AssetSearchQuery {
     /// `true` leaves wash trades out of each token's volumes and trade counts. The ranking volume
     /// leaves them out too. `sortBy=volume24h` with `sortDirection=asc` still picks
     /// its page by whole volume.
-    /// A wallet that trades a pool against itself makes wash trades. Known tokens and tokenized
-    /// stocks keep their whole volume. `false` when absent.
+    /// A wallet that trades a pool against itself makes wash trades. So does a transaction that
+    /// buys and sells the same amount of a token. For known tokens and tokenized stocks, only a
+    /// transaction that does so across pools counts. `false` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[param(example = false)]
     pub exclude_wash: Option<bool>,

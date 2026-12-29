@@ -19,6 +19,7 @@ pub mod launchpad;
 pub mod money;
 pub mod native_price;
 pub mod order;
+pub mod perps;
 pub mod portfolio;
 pub mod position;
 pub mod rwa;

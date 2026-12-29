@@ -77,8 +77,7 @@ impl<'de> Deserialize<'de> for PublicKey {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetSigner {
-    /// The new `callbackUrl`. See [`SignerSettings::callback_url`]. The body names it, as a URL or
-    /// as `null`.
+    /// The HTTPS URL that takes the sign requests, or `null` for the signer sockets. Required.
     #[serde(deserialize_with = "named")]
     pub callback_url: Option<String>,
 }

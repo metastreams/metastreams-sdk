@@ -102,6 +102,8 @@ pub enum DepositAsset {
     Avax,
     /// Monad native gas token.
     Mon,
+    /// X Layer native gas token.
+    Okb,
 }
 
 /// What caused a wallet's balance to change.

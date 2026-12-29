@@ -36,8 +36,9 @@ pub struct SpotPulseSubscriptionConfig {
     pub graduated: Option<SpotPulseColumnConfig>,
     /// `true` leaves wash trades out of the volumes and trade counts that each column filters on,
     /// ranks by and shows.
-    /// A wallet that trades a pool against itself makes wash trades. Known tokens and tokenized
-    /// stocks keep their whole volume. `false` when absent.
+    /// A wallet that trades a pool against itself makes wash trades. So does a transaction that
+    /// buys and sells the same amount of a token. For known tokens and tokenized stocks, only a
+    /// transaction that does so across pools counts. `false` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exclude_wash: Option<bool>,
 }
