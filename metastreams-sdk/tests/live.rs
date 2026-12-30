@@ -329,6 +329,7 @@ async fn cross_chain_quote(provider: &MetastreamsProvider) {
             recipient_address: address("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"),
             min_out: None,
         }),
+        condition: None,
     };
     match provider.order_quote(&request).await {
         Ok(quote) => {

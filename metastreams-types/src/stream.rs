@@ -1,8 +1,9 @@
-//! The WebSocket frames: `subscribe`, `unsubscribe` and `ping` in; `ack`, `update`, `exit`,
-//! `error` and `pong` out. Each channel's filter is here too, typed by [`Subscription`].
+//! The WebSocket frames: `subscribe`, `modify`, `unsubscribe` and `ping` in; `ack`, `update`,
+//! `exit`, `error` and `pong` out. Each channel's filter is here too, typed by [`Subscription`].
 //! <https://docs.metastreams.io/streams/overview> documents the protocol.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -293,6 +294,19 @@ pub enum ClientMessage {
         #[serde(flatten)]
         options: SubscribeOptions,
     },
+    /// Change the address lists of one open subscription.
+    Modify {
+        /// The channel name.
+        channel: String,
+        /// The subscription to change.
+        subscription_id: SubscriptionId,
+        /// Client-chosen request id; the ack or error answering this echoes it.
+        #[serde(default)]
+        id: Option<String>,
+        /// The addresses to add and remove.
+        #[serde(flatten)]
+        change: AddressChange,
+    },
     /// Close one subscription, or every one on `channel` when no id is named.
     Unsubscribe {
         /// The channel name.
@@ -301,6 +315,17 @@ pub enum ClientMessage {
         #[serde(default)]
         subscription_id: Option<SubscriptionId>,
     },
+}
+
+/// What a `modify` frame changes, by the filter key of each address list, such as `pools`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddressChange {
+    /// Addresses to add to each list. An address in both `add` and `remove` stays on its list.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub add: BTreeMap<String, Vec<String>>,
+    /// Addresses to remove from each list.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub remove: BTreeMap<String, Vec<String>>,
 }
 
 /// What a subscribe frame carries beside its filter. A channel refuses an option it does not take.
@@ -350,14 +375,14 @@ pub struct FrameTiming {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", rename_all_fields = "camelCase")]
 pub enum ServerMessage {
-    /// A subscribe or unsubscribe succeeded.
+    /// A subscribe, modify or unsubscribe succeeded.
     Ack {
         /// The channel the action named.
         channel: String,
-        /// The subscription opened or closed; absent when a whole channel was closed.
+        /// The subscription opened, changed or closed; absent when a whole channel was closed.
         #[serde(skip_serializing_if = "Option::is_none")]
         subscription_id: Option<SubscriptionId>,
-        /// The subscribe request's `id`, when it carried one.
+        /// The subscribe or modify request's `id`, when it carried one.
         #[serde(skip_serializing_if = "Option::is_none")]
         id: Option<String>,
         /// Always `success`; a failure is an `error` frame.
@@ -388,7 +413,7 @@ pub enum ServerMessage {
     },
     /// A frame was refused; the REST error registry names why.
     Error {
-        /// The subscribe request's `id`, when it carried one.
+        /// The subscribe or modify request's `id`, when it carried one.
         #[serde(skip_serializing_if = "Option::is_none")]
         id: Option<String>,
         /// The subscription this error ends; absent when it ends none.

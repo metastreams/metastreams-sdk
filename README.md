@@ -93,6 +93,8 @@ A trading key places orders with `order_create`, reads them with `orders`, and c
 
 A `crossChainSwap` order sells a token on one chain and pays another token to a recipient on another chain. Its create body names the destination in `cross_chain`. `order_quote` prices that body and places nothing. Each swap of an order names its `leg` (deposit, release or refund), and `Order.cross_chain.settlement` says where the order stands. `signer_settings` lists the treasuries a deposit pays.
 
+A `conditional` order swaps once a record of a market feed meets its condition. Its create body names a `Condition` in `condition`: the records it reads (each trade, or each update of a token's state), optional counters over a sliding window, and a `when` clause. The `metastreams_types::condition` module holds its types.
+
 The server sends each swap's unsigned transaction to the organization's signer: to its callback URL when `signer_settings_set` names one, or else to each open signer socket. `connect_signer` opens one:
 
 ```rust

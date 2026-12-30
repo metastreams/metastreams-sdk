@@ -23,6 +23,9 @@ pub struct UiTokenPool {
     /// The pool's two reserves in USD; `None` without a reserve reading.
     #[serde(skip)]
     pub reserves: Option<UiPoolReserves>,
+    /// The USD value of the quote asset the pool holds; never on the wire, so a pool the SDK reads holds `None`.
+    #[serde(skip)]
+    pub held_quote_usd: Option<Decimal>,
     /// Whether the pool has no price, so its token reserve has no USD value; never on the wire.
     #[serde(skip)]
     pub unpriced: bool,
@@ -31,12 +34,21 @@ pub struct UiTokenPool {
     pub price: Option<UiMoney>,
 }
 
-/// Equality leaves out `price` and `unpriced`, which no wire carries.
-/// A change to either alone therefore sends no stream update.
+/// Equality leaves out `price`, `unpriced` and `held_quote_usd`, which no wire carries.
+/// A change to one of them alone therefore sends no stream update.
 impl PartialEq for UiTokenPool {
     fn eq(&self, other: &Self) -> bool {
-        let Self { pool, dex, quote, liquidity, volume_24h, reserves, unpriced: _, price: _ } =
-            self;
+        let Self {
+            pool,
+            dex,
+            quote,
+            liquidity,
+            volume_24h,
+            reserves,
+            held_quote_usd: _,
+            unpriced: _,
+            price: _,
+        } = self;
         *pool == other.pool
             && *dex == other.dex
             && *quote == other.quote
@@ -79,6 +91,7 @@ mod tests {
             liquidity: UiMoney::priced(Decimal::ONE, Decimal::ONE),
             volume_24h: None,
             reserves: None,
+            held_quote_usd: None,
             unpriced: false,
             price: None,
         };

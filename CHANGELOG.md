@@ -2,9 +2,14 @@
 
 All notable changes to the two crates in this repository. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both crates share one version.
 
-## 0.9.0 - 2026-12-29
+## 0.9.0 - 2026-12-30
 
 ### Breaking
+
+- `OrderType::Conditional` (`conditional`): an order that swaps once a record of a market feed meets its condition. A `match` on `OrderType` needs the new arm.
+- `CreateOrder.condition` and `Order.condition`, an `Option<Condition>` that fires a `conditional` and is `None` on every other type. A struct literal of either needs the new field.
+- `ClientMessage::Modify`, the `modify` frame that adds and removes addresses on the address lists of one open subscription, by filter key, with an `AddressChange`. A `match` on `ClientMessage` needs the new arm.
+- `UiTokenPool.held_quote_usd`, the USD value of the quote asset the pool holds. It is never on the wire, so a pool the SDK reads holds `None`. A struct literal of `UiTokenPool` needs the new field.
 
 - `SpotChain::Monad` (`monad`, gas token MON), in the EVM address family. A `match` on `SpotChain` needs the new arm.
 - `exclude_wash: Option<bool>` on `TokensQuery`, `AssetSearchQuery`, `SpotTrendingFilter`, `SpotPulseSubscriptionConfig` and `TokenFilter`. `Some(true)` leaves wash trades out of the volumes and trade counts the read filters on, ranks by and shows. A wash trade is a wallet trading a pool against itself, or a transaction that buys and sells the same amount of a token. For known tokens and tokenized stocks, only such a transaction across pools counts. On `TokensQuery`, a cross-pool transaction leaves `stats` but not the pools, so the pools can add up to more than `stats`. A struct literal of each needs the new field; `TokensQuery::on` builds the common tokens query.
@@ -25,6 +30,8 @@ All notable changes to the two crates in this repository. The format follows [Ke
 
 ### Added
 
+- The `condition` module in `metastreams-types`: `Condition`, what fires a `conditional` order. It names its `ConditionSource` (`trades` or `token`), its `ConditionTokens`, its chains, up to 15 `ConditionCounter`s with their `ConditionMeasure`, and a `when` clause. A `ConditionClause` is `all`, `any`, `not`, a field compared with a value or another field, an `in` list, or a counter. `ConditionField` lists every testable field with its `FieldKind` and the sources that carry it, and `StatsWindow` names a token statistic's window.
+- `AddressChange`, the `add` and `remove` address lists of a `modify` frame. `StreamConnection` sends no `modify` frame yet.
 - `TradeFilter` is `Throttled`, so `StreamConnection::subscribe_throttled` paces a `spot.trades` subscription.
 - `MetastreamsProvider::chains` (`GET /v1/chains`) lists each chain the API serves as a `UiChain`. It drops, and logs a warning for, a chain that this build cannot read, such as one a newer server adds.
 - `MetastreamsProvider::traders` (`GET /v1/traders`) reads one token's traders over `1d`, `7d` or `30d`, largest realized profit first, as `UiTraderSeries` pages of `UiSpotTrader`. The new `token::traders` module holds `TraderSeriesQuery`, `TraderWindow` and the response types.
@@ -36,7 +43,8 @@ All notable changes to the two crates in this repository. The format follows [Ke
 
 ### Changed
 
-- `UiTokenPool` equality ignores `unpriced` and `price`.
+- `UiTokenPool` equality ignores `unpriced`, `price` and `held_quote_usd`.
+- The `ack` and `error` frames document that they also answer a `modify` frame, and echo its `id`.
 - A REST read that names no chains now sends `ink`, `arbitrum` and `avalanche` too: it names every chain the build knows except `monad`, because a server that hides Monad refuses it. Name `SpotChain::Monad` to read Monad.
 - A stream filter takes up to 1000 launchpad or venue names per list, up from 100. Every other list keeps its bound of 100.
 - `UNSUPPORTED_CHAIN` lists only the chains the process serves.

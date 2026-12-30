@@ -205,6 +205,7 @@ async fn an_order_create_sends_its_idempotency_key_and_body() {
         validator_tip_native: None,
         expires_at: None,
         cross_chain: None,
+        condition: None,
     };
     let order = provider(&server).order_create("buy-jup-1", &create).await.expect("an order");
 

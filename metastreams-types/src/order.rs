@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::address::MultiChainAddress;
 use crate::chain::{SpotChain, de};
+use crate::condition::Condition;
 use crate::decimal::Decimal;
 use crate::schema::{enum_values, open_enumeration};
 use crate::time::UnixMilliseconds;
@@ -26,6 +27,8 @@ pub enum OrderType {
     StopLoss,
     /// Swaps on a schedule.
     Dca,
+    /// Swaps once a record of a market feed meets its condition.
+    Conditional,
     /// Sells a token on one chain, and pays another token to a recipient on another chain.
     CrossChainSwap,
     /// A type this build does not name. Read-only: the server never sends it.
@@ -136,6 +139,9 @@ pub struct CreateOrder {
     /// The destination of a `crossChainSwap`. Every other type takes none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cross_chain: Option<CrossChainInput>,
+    /// What fires a `conditional`. Every other type takes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<Condition>,
 }
 
 /// The destination of a `crossChainSwap`, as a create names it.
@@ -313,6 +319,8 @@ pub struct Order {
     pub trigger_market_cap_usd: Option<Decimal>,
     /// A `dca`'s schedule. `null` on every other type.
     pub schedule: Option<DcaSchedule>,
+    /// What fires a `conditional`, as it was placed. `null` on every other type.
+    pub condition: Option<Condition>,
     /// The largest drop below its quote that a swap accepts, in basis points.
     pub slippage_bps: u16,
     /// The token price the order expects, in native coin per whole token. `null` when the order
