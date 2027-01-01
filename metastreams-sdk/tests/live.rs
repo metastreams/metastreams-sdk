@@ -27,6 +27,7 @@ use metastreams_sdk::types::position::PositionsQuery;
 use metastreams_sdk::types::rwa::RwaQuery;
 use metastreams_sdk::types::search::AssetSearchQuery;
 use metastreams_sdk::types::session::CreateSessionTokenRequest;
+use metastreams_sdk::types::strategy::StrategiesQuery;
 use metastreams_sdk::types::stream::{
     NativePricesFilter, SpotHoldersFilter, SpotOrdersFilter, SpotPositionsFilter, Subscription,
     WalletBalancesFilter,
@@ -296,10 +297,12 @@ async fn every_wallet_and_board_read_answers() {
     match provider.orders(&OrdersQuery { limit: Some(5), ..OrdersQuery::default() }).await {
         Ok(_) => {
             provider.signer_settings().await.expect("signer settings");
+            let query = StrategiesQuery { limit: Some(5), ..StrategiesQuery::default() };
+            provider.strategies(&query).await.expect("strategies");
             cross_chain_quote(&provider).await;
         }
         Err(MetastreamsError::Api { error, .. }) if error.code == ErrorCode::NotFound => {
-            eprintln!("this key cannot trade; the order and signer reads are skipped");
+            eprintln!("this key cannot trade; the order, strategy and signer reads are skipped");
         }
         Err(error) => panic!("orders: {error}"),
     }

@@ -2,9 +2,17 @@
 
 All notable changes to the two crates in this repository. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both crates share one version.
 
-## 0.9.0 - 2026-12-30
+## 0.9.0 - 2027-01-01
 
 ### Breaking
+
+- `SpotChain::Optimism` (`optimism`, gas token ETH) and `SpotChain::Xlayer` (`xlayer`, gas token OKB), both in the EVM address family. A `match` on `SpotChain` needs the new arms.
+- `OrderType::StrategySwap` (`strategySwap`): an order that a strategy places, which swaps once, at once. A create never names it. A `match` on `OrderType` needs the new arm.
+- `Order.strategy`, an `Option<OrderStrategy>` that names the strategy and the trade that fired a `strategySwap`, `None` on every other type. A struct literal of `Order` needs the new field.
+- `SignerSettings.signs_strategies`, whether the signer takes a strategy's swaps, and `SetSigner.signs_strategies`, an `Option<bool>` that keeps the setting when `None`. A struct literal of either needs the new field.
+- `SignRequest.strategy`, set only on a strategy's swap. A struct literal of `SignRequest` needs the new field.
+- `SignPurpose::Strategy`, the purpose of a strategy's swap. A `match` on `SignPurpose` needs the new arm.
+- `ErrorCode::SignerNotReady` (`SIGNER_NOT_READY`): a strategy create before the signer settings say `signsStrategies`. A `match` on `ErrorCode` needs the new arm.
 
 - `OrderType::Conditional` (`conditional`): an order that swaps once a record of a market feed meets its condition. A `match` on `OrderType` needs the new arm.
 - `CreateOrder.condition` and `Order.condition`, an `Option<Condition>` that fires a `conditional` and is `None` on every other type. A struct literal of either needs the new field.
@@ -36,7 +44,10 @@ All notable changes to the two crates in this repository. The format follows [Ke
 - `MetastreamsProvider::chains` (`GET /v1/chains`) lists each chain the API serves as a `UiChain`. It drops, and logs a warning for, a chain that this build cannot read, such as one a newer server adds.
 - `MetastreamsProvider::traders` (`GET /v1/traders`) reads one token's traders over `1d`, `7d` or `30d`, largest realized profit first, as `UiTraderSeries` pages of `UiSpotTrader`. The new `token::traders` module holds `TraderSeriesQuery`, `TraderWindow` and the response types.
 - `TokensQuery::on(chain, tokens)`, the tokens query for one chain with whole volumes.
-- `SpotChain::is_served`, `SpotChain::served` and `SpotChain::hide_monad`, which let a server process hide Monad. A hidden chain parses as an unknown slug. The SDK never hides it.
+- `SpotChain::is_served`, `SpotChain::served` and `SpotChain::hide`, which let a server process hide a chain. A hidden chain parses as an unknown slug. The SDK never hides one.
+- The `strategy` module in `metastreams-types`: `CreateStrategy`, the body of `POST /v1/strategies`, with its `StrategyAmount` (`fixed`, `ofTrade` or `percentage`), its `Condition` and an optional `StrategyRepeat` per `RepeatPer`; `Strategy`, with its `StrategyStatus` and the `StrategySkips` it counts; `StrategiesQuery` and the `StrategyList` page.
+- `MetastreamsProvider::strategy_create` (`POST /v1/strategies`, with an idempotency key as on `order_create`), `MetastreamsProvider::strategies` (`GET /v1/strategies`) and `MetastreamsProvider::strategy_cancel` (`DELETE /v1/strategies/{id}`). A strategy places `strategySwap` orders each time its condition fires, and the orders stay when it is cancelled.
+- `OrderStrategy`, the strategy id and the matched trade signature of a `strategySwap`.
 - `chain::de::order_body`, the parse of an order body's chain: a hidden chain is a `VALIDATION_ERROR` on its field.
 - The `perps` module in `metastreams-types`: the wire types of the Hyperliquid perps reads under `/v1/perps`. It holds the queries (`PerpsFundingBiasQuery`, `PerpsMarketContextQuery`, `PerpsFundingHistoryQuery`, `PerpsFillsQuery`, `PerpsWalletFillsQuery`, `PerpsLiquidationsQuery`, `PerpsLiquidationSummaryQuery`, `PerpsLiquidationSeriesQuery`), their windows and sides, and the responses: market trades, wallet fills, liquidations and their summary, daily history and series, the funding bias, the funding heatmap and the market context. `MetastreamsProvider` has no method for these reads yet.
 - `TokenFilter::MAX_VENUE_NAMES` (1000), the bound of a launchpad or venue list (`protocols`, `launchpads`, `dexes`, `graduatedToDexes`) in a stream filter.
@@ -45,7 +56,11 @@ All notable changes to the two crates in this repository. The format follows [Ke
 
 - `UiTokenPool` equality ignores `unpriced`, `price` and `held_quote_usd`.
 - The `ack` and `error` frames document that they also answer a `modify` frame, and echo its `id`.
-- A REST read that names no chains now sends `ink`, `arbitrum` and `avalanche` too: it names every chain the build knows except `monad`, because a server that hides Monad refuses it. Name `SpotChain::Monad` to read Monad.
+- A REST read that names no chains now sends `ink`, `arbitrum` and `avalanche` too: it names every chain the build knows except `monad`, `optimism` and `xlayer`, because a server that hides one refuses it. Name the chain to read it.
+- `IDEMPOTENCY_KEY_REUSED` now covers a strategy create as well as an order create, `ORDER_LIMIT_REACHED` counts open strategies beside open orders, and `ORGANIZATION_HAS_ORDERS` also answers for an organization that holds strategies.
+- `UiNativePrice.observed_at` documents that it is the last time Metastreams read the price while it was still its source's current one, so an unchanged price gets a new time at each read.
+- `OrderSwap.amount_out` documents that, when the fill cannot be proven, it can be the quoted output or the output of one leg.
+- `order_create` documents that an order is charged once; a repeat with the same key and body answers the order as it stands.
 - A stream filter takes up to 1000 launchpad or venue names per list, up from 100. Every other list keeps its bound of 100.
 - `UNSUPPORTED_CHAIN` lists only the chains the process serves.
 - `PortfolioQuery.hide_low_liquidity` and `PositionsQuery.hide_low_liquidity` document that they never drop a position in the chain's wrapped gas token. `PositionsQuery` also drops a position whose liquidity is not known.

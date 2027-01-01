@@ -2,7 +2,7 @@
 //!
 //! A slug outside the set answers the typed `UNSUPPORTED_CHAIN`, not serde's own text.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
@@ -11,10 +11,10 @@ use utoipa::ToSchema;
 use crate::error::ErrorDetail;
 use crate::time::UnixMilliseconds;
 
-/// Whether this process treats Monad as a chain that does not exist.
+/// The chains that this process treats as chains that do not exist, one bit for each.
 ///
 /// The API server sets it once at start. The SDK never sets it.
-static MONAD_HIDDEN: AtomicBool = AtomicBool::new(false);
+static HIDDEN: AtomicU32 = AtomicU32::new(0);
 
 /// The chains the API serves spot data for. A process can hide one ([`SpotChain::is_served`]).
 #[derive(
@@ -65,18 +65,26 @@ pub enum SpotChain {
     Avalanche,
     /// Monad mainnet (EVM L1). Native gas token is MON.
     Monad,
+    /// Optimism mainnet (OP Stack L2). Native gas token is ETH.
+    Optimism,
+    /// X Layer mainnet (OKX's OP Stack L2). Native gas token is OKB.
+    Xlayer,
 }
 
 impl SpotChain {
-    /// Hides Monad for the rest of the process.
-    pub fn hide_monad() {
-        MONAD_HIDDEN.store(true, Ordering::Relaxed);
+    /// Hides the chain for the rest of the process.
+    pub fn hide(self) {
+        HIDDEN.fetch_or(self.bit(), Ordering::Relaxed);
+    }
+
+    fn bit(self) -> u32 {
+        1 << self as u32
     }
 
     /// Whether this process serves the chain. A hidden chain is an unknown chain.
     #[must_use]
     pub fn is_served(self) -> bool {
-        self != Self::Monad || !MONAD_HIDDEN.load(Ordering::Relaxed)
+        HIDDEN.load(Ordering::Relaxed) & self.bit() == 0
     }
 
     /// Each chain this process serves.
@@ -99,7 +107,9 @@ impl SpotChain {
             | Self::Ink
             | Self::Arbitrum
             | Self::Avalanche
-            | Self::Monad => AddressFamily::Evm,
+            | Self::Monad
+            | Self::Optimism
+            | Self::Xlayer => AddressFamily::Evm,
             Self::Starknet => AddressFamily::Starknet,
         }
     }

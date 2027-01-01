@@ -6,7 +6,12 @@ use metastreams_types::chain::SpotChain;
 use metastreams_types::error::ErrorCode;
 use metastreams_types::filter::TradeFilter;
 use metastreams_types::native_price::NativePricesQuery;
-use metastreams_types::order::{AmountKind, CreateOrder, OrderAmount, OrderStatus, OrderType};
+use metastreams_types::order::{
+    AmountKind, CreateOrder, OrderAmount, OrderLifecycle, OrderSide, OrderStatus, OrderType,
+};
+use metastreams_types::strategy::{
+    CreateStrategy, StrategiesQuery, StrategyAmount, StrategyStatus,
+};
 use metastreams_types::time::UnixMilliseconds;
 use metastreams_types::trade::{IdentityFeed, TradeSearch, WalletFilter};
 use reqwest::StatusCode;
@@ -61,7 +66,7 @@ fn order(status: &str) -> serde_json::Value {
 /// The slugs that a read without chains sends.
 fn default_chains() -> Vec<String> {
     let slugs = SpotChain::iter().map(|chain| chain.to_string());
-    slugs.filter(|slug| slug != "monad").collect()
+    slugs.filter(|slug| !matches!(slug.as_str(), "monad" | "optimism" | "xlayer")).collect()
 }
 
 fn provider(server: &MockServer) -> MetastreamsProvider {
@@ -100,7 +105,7 @@ async fn a_token_trades_read_sends_the_key_its_tokens_and_its_flags() {
 }
 
 #[tokio::test]
-async fn an_identity_read_without_chains_names_every_chain_but_monad() {
+async fn an_identity_read_without_chains_leaves_the_switched_chains_out() {
     let default_chains = default_chains();
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -145,7 +150,7 @@ async fn the_chain_list_reads_a_block_a_null_and_an_older_answer_and_drops_an_un
 }
 
 #[tokio::test]
-async fn a_native_prices_read_names_every_chain_but_monad_and_reads_a_price() {
+async fn a_native_prices_read_leaves_the_switched_chains_out_and_reads_a_price() {
     let default_chains = default_chains();
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -211,6 +216,94 @@ async fn an_order_create_sends_its_idempotency_key_and_body() {
 
     assert_eq!(order.id.to_string(), ORDER_ID);
     assert_eq!(order.status, OrderStatus::Open);
+}
+
+const STRATEGY_ID: &str = "8c1d2e3f-4a5b-5c6d-9e7f-0a1b2c3d4e5f";
+
+fn condition() -> serde_json::Value {
+    json!({ "source": "trades", "tokens": "any", "when": { "field": "walletAddress", "in": [WALLET] } })
+}
+
+fn strategy(status: &str) -> serde_json::Value {
+    json!({
+        "id": STRATEGY_ID,
+        "chain": "solana",
+        "walletAddress": WALLET,
+        "side": "buy",
+        "tokenAddress": null,
+        "amount": { "kind": "fixed", "native": "0.1" },
+        "condition": condition(),
+        "repeat": { "per": "token", "totalBudgetNative": "1", "maxPerTokenNative": null },
+        "slippageBps": 300,
+        "priorityFeeNative": "0",
+        "validatorTipNative": "0.001",
+        "expiresAt": null,
+        "status": status,
+        "skips": { "budget": 0, "maxPerToken": 0, "inFlightLimit": 0 },
+        "createdAt": 1_795_000_000_000_u64,
+        "updatedAt": 1_795_000_000_000_u64,
+    })
+}
+
+#[tokio::test]
+async fn a_strategy_is_placed_with_its_key_read_and_cancelled() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/strategies"))
+        .and(header("x-idempotency-key", "copy-1"))
+        .and(body_json(json!({
+            "chain": "solana",
+            "walletAddress": WALLET,
+            "side": "buy",
+            "amount": { "kind": "fixed", "native": "0.1" },
+            "condition": condition(),
+            "slippageBps": 300,
+        })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(strategy("open")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/strategies"))
+        .and(query_param("lifecycle", "open"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "strategies": [strategy("open")], "nextCursor": null, "hasMore": false,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("/v1/strategies/{STRATEGY_ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(strategy("cancelled")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let create = CreateStrategy {
+        chain: SpotChain::Solana,
+        wallet_address: WALLET.parse().expect("a wallet"),
+        side: OrderSide::Buy,
+        token_address: None,
+        amount: StrategyAmount::Fixed { native: "0.1".parse().expect("0.1") },
+        condition: serde_json::from_value(condition()).expect("a condition"),
+        repeat: None,
+        slippage_bps: 300,
+        priority_fee_native: None,
+        validator_tip_native: None,
+        expires_at: None,
+    };
+    let provider = provider(&server);
+    let placed = provider.strategy_create("copy-1", &create).await.expect("a strategy");
+    assert_eq!(placed.id.to_string(), STRATEGY_ID);
+    assert_eq!(placed.status, StrategyStatus::Open);
+
+    let query = StrategiesQuery { lifecycle: Some(OrderLifecycle::Open), ..Default::default() };
+    let page = provider.strategies(&query).await.expect("a page");
+    assert_eq!(page.strategies.len(), 1);
+    assert!(!page.has_more);
+
+    let cancelled = provider.strategy_cancel(placed.id).await.expect("a cancel");
+    assert_eq!(cancelled.status, StrategyStatus::Cancelled);
 }
 
 #[tokio::test]

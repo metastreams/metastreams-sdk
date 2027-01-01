@@ -87,13 +87,13 @@ pub enum ErrorCode {
     StaffAdminRequired,
     /// A demo publish past the owner's published-demo cap.
     DemoPublishLimitReached,
-    /// A create whose `X-Idempotency-Key` an earlier create used for another order.
+    /// A create whose `X-Idempotency-Key` an earlier create used with another body.
     IdempotencyKeyReused,
-    /// A create that would take the organization past its open-order cap.
+    /// A create that would take the organization past its cap of open orders or strategies.
     OrderLimitReached,
     /// A cancel of an order while one of its swaps is under way. The cancel holds until it ends.
     OrderInFlight,
-    /// A delete of an organization that holds orders. Their swap records stay.
+    /// A delete of an organization that holds orders or strategies. Their swap records stay.
     OrganizationHasOrders,
     /// A cross-chain create or quote whose deposit or release no route trades.
     NoRoute,
@@ -114,6 +114,8 @@ pub enum ErrorCode {
     WalletsAlreadySetUp,
     /// A wallets secret rotation or settings write before the wallets setup.
     WalletsNotSetUp,
+    /// A create of a strategy before the signer settings say that the signer takes its swaps.
+    SignerNotReady,
     /// A code this build does not name. Read-only: the server never sends it.
     #[serde(other, skip_serializing)]
     Unknown,

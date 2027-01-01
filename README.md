@@ -44,7 +44,7 @@ async fn main() -> metastreams_sdk::Result<()> {
 
 `chains()` lists each chain the API serves, with the newest block it has stored data from and when the chain produced that block. It drops a chain that this build of the SDK cannot read.
 
-A read that names no chains sends every chain this build knows except Monad, because a server that hides Monad refuses it. Name `SpotChain::Monad` to read it. `excludeWash` on the tokens, search, trending and discovery reads, and on a `spot.tokens` filter, leaves wash trades out of volumes and trade counts.
+A read that names no chains sends every chain this build knows except Monad, Optimism and X Layer, because a server that hides one refuses it. Name `SpotChain::Monad`, `SpotChain::Optimism` or `SpotChain::Xlayer` to read it. `excludeWash` on the tokens, search, trending and discovery reads, and on a `spot.tokens` filter, leaves wash trades out of volumes and trade counts.
 
 ## Stream
 
@@ -94,6 +94,8 @@ A trading key places orders with `order_create`, reads them with `orders`, and c
 A `crossChainSwap` order sells a token on one chain and pays another token to a recipient on another chain. Its create body names the destination in `cross_chain`. `order_quote` prices that body and places nothing. Each swap of an order names its `leg` (deposit, release or refund), and `Order.cross_chain.settlement` says where the order stands. `signer_settings` lists the treasuries a deposit pays.
 
 A `conditional` order swaps once a record of a market feed meets its condition. Its create body names a `Condition` in `condition`: the records it reads (each trade, or each update of a token's state), optional counters over a sliding window, and a `when` clause. The `metastreams_types::condition` module holds its types.
+
+A strategy places a `strategySwap` order each time its `Condition` fires, once or again per token or per trade, within an optional budget. `strategy_create` places one with an idempotency key, as `order_create` does, `strategies` reads them, and `strategy_cancel` cancels one; the orders it placed stay. A strategy needs the signer to take its swaps: set `signs_strategies` with `signer_settings_set`, or the create answers `SIGNER_NOT_READY`. Each order and sign request of a strategy names it in `strategy`. The `metastreams_types::strategy` module holds its types.
 
 The server sends each swap's unsigned transaction to the organization's signer: to its callback URL when `signer_settings_set` names one, or else to each open signer socket. `connect_signer` opens one:
 

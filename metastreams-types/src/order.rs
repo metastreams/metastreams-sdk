@@ -31,6 +31,8 @@ pub enum OrderType {
     Conditional,
     /// Sells a token on one chain, and pays another token to a recipient on another chain.
     CrossChainSwap,
+    /// Swaps once, at once. A strategy places it, and a create never names it.
+    StrategySwap,
     /// A type this build does not name. Read-only: the server never sends it.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -283,7 +285,8 @@ pub struct OrderSwap {
     /// What a filled swap paid. `null` on a swap that did not fill.
     #[schema(value_type = Option<String>)]
     pub amount_in: Option<Decimal>,
-    /// What a filled swap received. `null` on a swap that did not fill.
+    /// What a filled swap received. When the engine cannot prove the fill, it can be the quoted
+    /// output or the output of one leg. `null` on a swap that did not fill.
     #[schema(value_type = Option<String>)]
     pub amount_out: Option<Decimal>,
     /// Why the swap did not fill. `null` on a filled swap.
@@ -342,10 +345,23 @@ pub struct Order {
     pub swaps: Vec<OrderSwap>,
     /// The destination side of a `crossChainSwap`. `null` on every other type.
     pub cross_chain: Option<CrossChain>,
+    /// What fired a `strategySwap`. `null` on every other type.
+    pub strategy: Option<OrderStrategy>,
     /// When the order was placed.
     pub created_at: UnixMilliseconds,
     /// When the order last changed.
     pub updated_at: UnixMilliseconds,
+}
+
+/// What fired an order that a strategy placed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderStrategy {
+    /// The strategy's UUID.
+    #[schema(value_type = String, examples("8c1d2e3f-4a5b-5c6d-9e7f-0a1b2c3d4e5f"))]
+    pub strategy_id: Uuid,
+    /// The transaction of the trade that met the condition. `null` when a token update met it.
+    pub matched_signature: Option<String>,
 }
 
 /// Where a cross-chain order stands.

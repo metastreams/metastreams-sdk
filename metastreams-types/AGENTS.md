@@ -28,6 +28,7 @@ Read <https://docs.metastreams.io> before changing anything here — every type 
 | `stream.rs` | The WebSocket frames, each channel's filter typed to its name, update and exit payloads by `Subscription`, the `Throttled` marker, and the subprotocol a browser offers beside its session token |
 | `fast_swap.rs` | The `spot.swaps` filter and `UiFastSwap`, one swap decoded before its block is processed, with its trade reading |
 | `order.rs` | The order object, its create body, its query and page, the swap outcomes and legs, and the cross-chain destination, settlement and quote |
+| `strategy.rs` | The strategy object, its create body with its amount and repeat, its status and skips, its query and page |
 | `signer.rs` | The signer settings with the treasury list, the sign request with its unsigned transaction and deposit purpose, the signed answer, and the signer socket's frames |
 | `launchpad.rs` | The launchpads read: its query and `LaunchpadPeriod`, and each launchpad's launches, graduations and USD volume bars |
 | `rwa.rs` | The RWA read: its query, its page, each underlying with its tokens and HIP-3 perp markets as `UiHyperliquidFundingRate`, and the open `AssetClass` |

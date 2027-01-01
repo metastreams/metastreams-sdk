@@ -29,6 +29,7 @@ pub mod search;
 pub mod session;
 pub mod signer;
 pub mod sort;
+pub mod strategy;
 pub mod stream;
 pub mod thesis;
 pub mod time;

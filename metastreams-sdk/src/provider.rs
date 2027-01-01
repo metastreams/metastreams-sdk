@@ -36,6 +36,7 @@ use metastreams_types::rwa::{RwaQuery, UiRwaPage};
 use metastreams_types::search::{AssetSearchQuery, UiAssetSearchHit};
 use metastreams_types::session::{CreateSessionTokenRequest, UiSessionToken};
 use metastreams_types::signer::{SetSigner, SignerSettings};
+use metastreams_types::strategy::{CreateStrategy, StrategiesQuery, Strategy, StrategyList};
 use metastreams_types::thesis::{TokenThesesQuery, UiTokenTheses};
 use metastreams_types::token::holders::{HolderSeriesQuery, UiHolderSeries};
 use metastreams_types::token::traders::{TraderSeriesQuery, UiTraderSeries};
@@ -357,7 +358,7 @@ impl MetastreamsProvider {
     /// Places an order, `POST /v1/orders`. `idempotency_key` identifies this placement, and the
     /// server derives the order's id from it.
     ///
-    /// A repeat with the same key and body answers the order as it stands, and costs no credit.
+    /// A repeat with the same key and body answers the order as it stands. An order is charged once.
     /// Send the same key again after a transport failure, so the order is never placed twice.
     ///
     /// # Errors
@@ -404,6 +405,39 @@ impl MetastreamsProvider {
     #[instrument(skip(self))]
     pub async fn order_cancel(&self, id: Uuid) -> Result<Order> {
         self.send(self.client.delete(self.url(&format!("v1/orders/{id}")))).await
+    }
+
+    /// Places a strategy, `POST /v1/strategies`. `idempotency_key` works as on
+    /// [`order_create`](Self::order_create).
+    ///
+    /// # Errors
+    /// As [`order_create`](Self::order_create). An organization whose signer settings do not say
+    /// `signsStrategies` answers `Api` with `SIGNER_NOT_READY`.
+    #[instrument(skip(self))]
+    pub async fn strategy_create(
+        &self,
+        idempotency_key: &str,
+        request: &CreateStrategy,
+    ) -> Result<Strategy> {
+        let request = self
+            .client
+            .post(self.url("v1/strategies"))
+            .header(IDEMPOTENCY_KEY_HEADER, idempotency_key)
+            .json(request);
+        self.send(request).await
+    }
+
+    /// One page of the organization's strategies, newest first, `GET /v1/strategies`.
+    #[instrument(skip(self))]
+    pub async fn strategies(&self, query: &StrategiesQuery) -> Result<StrategyList> {
+        self.send(self.client.get(self.url("v1/strategies")).query(query)).await
+    }
+
+    /// Cancels a strategy and answers it as it stands, `DELETE /v1/strategies/{id}`. The orders it
+    /// placed stay.
+    #[instrument(skip(self))]
+    pub async fn strategy_cancel(&self, id: Uuid) -> Result<Strategy> {
+        self.send(self.client.delete(self.url(&format!("v1/strategies/{id}")))).await
     }
 
     /// The organization's signer settings, `GET /v1/signer`.
@@ -476,9 +510,25 @@ fn known_chains(chains: &Option<Vec<SpotChain>>) -> Option<Vec<SpotChain>> {
     Some(chains.clone().unwrap_or_else(default_chains))
 }
 
-/// Each chain this build knows, except Monad. A server that hides Monad refuses it.
+/// Each chain this build knows, except Monad, Optimism and X Layer. A server that hides one refuses it.
 fn default_chains() -> Vec<SpotChain> {
-    SpotChain::iter().filter(|chain| *chain != SpotChain::Monad).collect()
+    SpotChain::iter()
+        .filter(|chain| match chain {
+            SpotChain::Solana
+            | SpotChain::Bsc
+            | SpotChain::Robinhood
+            | SpotChain::Elysium
+            | SpotChain::Ethereum
+            | SpotChain::Base
+            | SpotChain::Starknet
+            | SpotChain::Arc
+            | SpotChain::HyperEvm
+            | SpotChain::Ink
+            | SpotChain::Arbitrum
+            | SpotChain::Avalanche => true,
+            SpotChain::Monad | SpotChain::Optimism | SpotChain::Xlayer => false,
+        })
+        .collect()
 }
 
 /// TLS on the public web roots with its own crypto provider, not a process-wide one.
