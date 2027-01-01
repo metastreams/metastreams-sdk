@@ -10,7 +10,7 @@ use crate::address::MultiChainAddress;
 use crate::chain::SpotChain;
 use crate::decimal::Decimal;
 use crate::error::ErrorDetail;
-use crate::order::OrderSide;
+use crate::order::{OrderSide, OrderStrategy};
 use crate::time::UnixMilliseconds;
 
 /// An organization's signer settings.
@@ -23,7 +23,9 @@ pub struct SignerSettings {
     pub callback_keys: Vec<CallbackKey>,
     /// Each treasury that Metastreams pays deposits into. Every organization reads the same list.
     pub treasuries: Vec<ListedTreasury>,
-    /// When `callbackUrl` last changed.
+    /// Whether the signer takes the swaps of a strategy. A strategy needs it to be placed.
+    pub signs_strategies: bool,
+    /// When the settings last changed.
     pub updated_at: Option<UnixMilliseconds>,
 }
 
@@ -77,10 +79,12 @@ impl<'de> Deserialize<'de> for PublicKey {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetSigner {
-    /// The new `callbackUrl`. See [`SignerSettings::callback_url`]. The body names it, as a URL or
-    /// as `null`.
+    /// The HTTPS URL that takes the sign requests, or `null` for the signer sockets. Required.
     #[serde(deserialize_with = "named")]
     pub callback_url: Option<String>,
+    /// Whether the signer takes the swaps of a strategy. Absent keeps the setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signs_strategies: Option<bool>,
 }
 
 /// One sign request, as a callback body and a socket's `signRequest` frame carry it.
@@ -120,6 +124,9 @@ pub struct SignRequest {
     /// Only on a deposit: the order's destination.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cross_chain: Option<DepositDestination>,
+    /// Only on a strategy's swap: what fired it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy: Option<OrderStrategy>,
     /// The unsigned transaction.
     pub tx: UnsignedTx,
     /// When the request closes.
@@ -132,6 +139,8 @@ pub struct SignRequest {
 pub enum SignPurpose {
     /// The wallet pays a Metastreams treasury the deposit of a cross-chain swap.
     CrossChainDeposit,
+    /// The wallet swaps in an order that a strategy placed.
+    Strategy,
     /// A purpose this build does not name. A signer refuses its request. Read-only: the server
     /// never sends it.
     #[serde(other, skip_serializing)]

@@ -5,7 +5,7 @@ use std::time::Duration;
 /// The production API origin.
 pub const BASE_URL: &str = "https://api.metastreams.io";
 
-/// The header that names an order on `POST /v1/orders`.
+/// The header that names an order on `POST /v1/orders`, and a strategy on `POST /v1/strategies`.
 pub(crate) const IDEMPOTENCY_KEY_HEADER: &str = "X-Idempotency-Key";
 
 /// Deadline for one REST request: connect, transfer and body read.

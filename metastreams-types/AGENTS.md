@@ -15,7 +15,7 @@ Read <https://docs.metastreams.io> before changing anything here — every type 
 | `time.rs` | The `UnixMilliseconds` copy — the instant every timestamp carries |
 | `address.rs` | The `MultiChainAddress` copy — a Solana or EVM address, checked without a chain SDK |
 | `sort.rs` | The `SortOrder` copy |
-| `token/` | The token object, `UiSpotToken` and its groups; `pool.rs` holds its pools and their reserves, `fees.rs` its trade fees, `platform.rs` `UiPlatform`, `annotation.rs` the `TokenAnnotation` copy, `funding.rs` the funding enum copies, `graduation.rs` the `GraduationStage` copy, and `holders.rs` `UiSpotHolder`, the holder list, the holders query and the `HolderPeriod` copy |
+| `token/` | The token object, `UiSpotToken` and its groups; `pool.rs` holds its pools and their reserves, `fees.rs` its trade fees, `platform.rs` `UiPlatform`, `annotation.rs` the `TokenAnnotation` copy, `funding.rs` the funding enum copies, `graduation.rs` the `GraduationStage` copy, and `holders.rs` `UiSpotHolder`, the holder list, the holders query and the `HolderPeriod` copy; `traders.rs` the traders read: `TraderSeriesQuery`, `TraderWindow`, `UiSpotTrader` and `UiTraderSeries` |
 | `candle.rs` | The OHLCV bucket, the candles response, the candles query, and the `Timeframe`, `CandleMetric` and `CandleDenomination` copies |
 | `native_price.rs` | The native price object, one chain's gas asset priced in USD, its list response, and its query |
 | `trade.rs` | `UiSpotTrade`, its page, both trade queries, the trader's identities, the `flags` filter kinds, the identity feed, and the `TradeDirection`, `WalletFlag` and `IdentitySource` copies |
@@ -28,9 +28,11 @@ Read <https://docs.metastreams.io> before changing anything here — every type 
 | `stream.rs` | The WebSocket frames, each channel's filter typed to its name, update and exit payloads by `Subscription`, the `Throttled` marker, and the subprotocol a browser offers beside its session token |
 | `fast_swap.rs` | The `spot.swaps` filter and `UiFastSwap`, one swap decoded before its block is processed, with its trade reading |
 | `order.rs` | The order object, its create body, its query and page, the swap outcomes and legs, and the cross-chain destination, settlement and quote |
+| `strategy.rs` | The strategy object, its create body with its amount and repeat, its status and skips, its query and page |
 | `signer.rs` | The signer settings with the treasury list, the sign request with its unsigned transaction and deposit purpose, the signed answer, and the signer socket's frames |
 | `launchpad.rs` | The launchpads read: its query and `LaunchpadPeriod`, and each launchpad's launches, graduations and USD volume bars |
 | `rwa.rs` | The RWA read: its query, its page, each underlying with its tokens and HIP-3 perp markets as `UiHyperliquidFundingRate`, and the open `AssetClass` |
+| `perps.rs` | The Hyperliquid perps reads: each query with its window and side enums, the market and wallet fills pages, the liquidations page, summary, history and series, the funding bias, the funding heatmap and the market context |
 | `x.rs` | The X read and the `x.posts` channel: `UiXPost` and its parts, the page, `XQuery`, `XAuthor` and `XPostsFilter` |
 | `connect.rs` | `UiStreamConnection`, the direct stream URL and the token `POST /v1/stream/connect` answers |
 | `session.rs` | The session-token mint: its request body, and the token it answers |

@@ -15,7 +15,7 @@ The crates are not on crates.io yet. Take them as a git dependency pinned to a t
 
 ```toml
 [dependencies]
-metastreams-sdk = { git = "https://github.com/metastreams/metastreams-sdk", tag = "v0.8.0" }
+metastreams-sdk = { git = "https://github.com/metastreams/metastreams-sdk", tag = "v0.9.0" }
 tokio           = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -33,7 +33,7 @@ use metastreams_sdk::{MetastreamsProvider, MultiChainAddress, SpotChain};
 async fn main() -> metastreams_sdk::Result<()> {
     let provider = MetastreamsProvider::new(std::env::var("METASTREAMS_API_KEY").unwrap())?;
     let usdc: MultiChainAddress = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v".parse().unwrap();
-    let query = TokensQuery { tokens: vec![usdc], chains: Some(vec![SpotChain::Solana]) };
+    let query = TokensQuery::on(SpotChain::Solana, vec![usdc]);
     for token in provider.tokens(&query).await? {
         let card = &token.card;
         println!("{} ({}) has {} pools on {}", card.name, card.symbol, card.pools.len(), card.chain);
@@ -41,6 +41,10 @@ async fn main() -> metastreams_sdk::Result<()> {
     Ok(())
 }
 ```
+
+`chains()` lists each chain the API serves, with the newest block it has stored data from and when the chain produced that block. It drops a chain that this build of the SDK cannot read.
+
+A read that names no chains sends every chain this build knows except Monad, Optimism and X Layer, because a server that hides one refuses it. Name `SpotChain::Monad`, `SpotChain::Optimism` or `SpotChain::Xlayer` to read it. `excludeWash` on the tokens, search, trending and discovery reads, and on a `spot.tokens` filter, leaves wash trades out of volumes and trade counts.
 
 ## Stream
 
@@ -67,6 +71,8 @@ async fn main() -> metastreams_sdk::Result<()> {
 }
 ```
 
+`subscribe_throttled` asks the server to pace a `spot.trades`, `spot.candles` or `spot.tokens` subscription.
+
 ### Routes
 
 `connect()` takes the direct route: a free `POST /v1/stream/connect`, then the socket on the direct stream URL it returns, with no proxy between. It falls back to the proxied route, `wss://api.metastreams.io/v1/stream`, when the server has no direct stream, the connect call fails, or the direct handshake fails or takes over 3 seconds. A `401`, `402` or `429` on the connect call returns at once, because the proxied route refuses it too.
@@ -86,6 +92,10 @@ The SDK never reconnects. The server keeps no subscription across sockets and re
 A trading key places orders with `order_create`, reads them with `orders`, and cancels one with `order_cancel`. Each placement names an idempotency key: send the same key again after a transport failure, and the order is never placed twice. The `spot.orders` channel sends an order's whole object each time it changes. For a key that cannot trade, every order path answers `NOT_FOUND`.
 
 A `crossChainSwap` order sells a token on one chain and pays another token to a recipient on another chain. Its create body names the destination in `cross_chain`. `order_quote` prices that body and places nothing. Each swap of an order names its `leg` (deposit, release or refund), and `Order.cross_chain.settlement` says where the order stands. `signer_settings` lists the treasuries a deposit pays.
+
+A `conditional` order swaps once a record of a market feed meets its condition. Its create body names a `Condition` in `condition`: the records it reads (each trade, or each update of a token's state), optional counters over a sliding window, and a `when` clause. The `metastreams_types::condition` module holds its types.
+
+A strategy places a `strategySwap` order each time its `Condition` fires, once or again per token or per trade, within an optional budget. `strategy_create` places one with an idempotency key, as `order_create` does, `strategies` reads them, and `strategy_cancel` cancels one; the orders it placed stay. A strategy needs the signer to take its swaps: set `signs_strategies` with `signer_settings_set`, or the create answers `SIGNER_NOT_READY`. Each order and sign request of a strategy names it in `strategy`. The `metastreams_types::strategy` module holds its types.
 
 The server sends each swap's unsigned transaction to the organization's signer: to its callback URL when `signer_settings_set` names one, or else to each open signer socket. `connect_signer` opens one:
 

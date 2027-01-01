@@ -26,6 +26,13 @@ pub struct SpotTrendingFilter {
     /// Filters the ranked tokens must satisfy; absent ranks every candidate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filters: Option<SpotTokenFilters>,
+    /// `true` leaves wash trades out of the volumes and trade counts that `filters` test and that
+    /// each token shows. The score discounts wash by its own rule, with or without this flag.
+    /// A wallet that trades a pool against itself makes wash trades. So does a transaction that
+    /// buys and sells the same amount of a token. For known tokens and tokenized stocks, only a
+    /// transaction that does so across pools counts. `false` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude_wash: Option<bool>,
 }
 
 impl SpotTrendingFilter {

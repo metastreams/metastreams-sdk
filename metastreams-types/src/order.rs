@@ -7,7 +7,8 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::address::MultiChainAddress;
-use crate::chain::SpotChain;
+use crate::chain::{SpotChain, de};
+use crate::condition::Condition;
 use crate::decimal::Decimal;
 use crate::schema::{enum_values, open_enumeration};
 use crate::time::UnixMilliseconds;
@@ -26,8 +27,12 @@ pub enum OrderType {
     StopLoss,
     /// Swaps on a schedule.
     Dca,
+    /// Swaps once a record of a market feed meets its condition.
+    Conditional,
     /// Sells a token on one chain, and pays another token to a recipient on another chain.
     CrossChainSwap,
+    /// Swaps once, at once. A strategy places it, and a create never names it.
+    StrategySwap,
     /// A type this build does not name. Read-only: the server never sends it.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -98,6 +103,7 @@ pub struct CreateOrder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side: Option<OrderSide>,
     /// The chain the order trades on.
+    #[serde(deserialize_with = "de::order_body")]
     pub chain: SpotChain,
     /// The wallet that trades and signs.
     #[schema(value_type = String)]
@@ -135,6 +141,9 @@ pub struct CreateOrder {
     /// The destination of a `crossChainSwap`. Every other type takes none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cross_chain: Option<CrossChainInput>,
+    /// What fires a `conditional`. Every other type takes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<Condition>,
 }
 
 /// The destination of a `crossChainSwap`, as a create names it.
@@ -142,6 +151,7 @@ pub struct CreateOrder {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CrossChainInput {
     /// The chain the recipient receives on. It is not the order's `chain`.
+    #[serde(deserialize_with = "de::order_body")]
     pub destination_chain: SpotChain,
     /// The token the recipient receives.
     #[schema(value_type = String)]
@@ -268,19 +278,20 @@ pub struct OrderSwap {
     /// What the swap is to its order.
     #[schema(schema_with = open_swap_leg)]
     pub leg: SwapLeg,
-    /// The chain the swap ran on. It is the order's `chain`, except on a release.
+    /// The chain the swap ran on. It is the order's `chain`.
     pub chain: SpotChain,
     /// The transaction that was sent. `null` when none was.
     pub signature: Option<String>,
     /// What a filled swap paid. `null` on a swap that did not fill.
     #[schema(value_type = Option<String>)]
     pub amount_in: Option<Decimal>,
-    /// What a filled swap received. `null` on a swap that did not fill.
+    /// What a filled swap received. When the engine cannot prove the fill, it can be the quoted
+    /// output or the output of one leg. `null` on a swap that did not fill.
     #[schema(value_type = Option<String>)]
     pub amount_out: Option<Decimal>,
     /// Why the swap did not fill. `null` on a filled swap.
     pub failure: Option<SwapFailure>,
-    /// When the server learned the swap's result.
+    /// When the swap ended.
     pub ended_at: UnixMilliseconds,
 }
 
@@ -311,6 +322,8 @@ pub struct Order {
     pub trigger_market_cap_usd: Option<Decimal>,
     /// A `dca`'s schedule. `null` on every other type.
     pub schedule: Option<DcaSchedule>,
+    /// What fires a `conditional`, as it was placed. `null` on every other type.
+    pub condition: Option<Condition>,
     /// The largest drop below its quote that a swap accepts, in basis points.
     pub slippage_bps: u16,
     /// The token price the order expects, in native coin per whole token. `null` when the order
@@ -332,10 +345,23 @@ pub struct Order {
     pub swaps: Vec<OrderSwap>,
     /// The destination side of a `crossChainSwap`. `null` on every other type.
     pub cross_chain: Option<CrossChain>,
-    /// When the server took the order.
+    /// What fired a `strategySwap`. `null` on every other type.
+    pub strategy: Option<OrderStrategy>,
+    /// When the order was placed.
     pub created_at: UnixMilliseconds,
     /// When the order last changed.
     pub updated_at: UnixMilliseconds,
+}
+
+/// What fired an order that a strategy placed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderStrategy {
+    /// The strategy's UUID.
+    #[schema(value_type = String, examples("8c1d2e3f-4a5b-5c6d-9e7f-0a1b2c3d4e5f"))]
+    pub strategy_id: Uuid,
+    /// The transaction of the trade that met the condition. `null` when a token update met it.
+    pub matched_signature: Option<String>,
 }
 
 /// Where a cross-chain order stands.
@@ -468,7 +494,7 @@ pub struct OrdersQuery {
     /// `open`, or `closed` for every other status. Absent reads both.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<OrderLifecycle>,
-    /// Orders per page, 1 to 100; 50 when absent.
+    /// Orders per page, clamped to 1-100; 50 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[param(minimum = 1, maximum = 100)]
     pub limit: Option<u32>,

@@ -57,6 +57,15 @@ pub struct AssetSearchQuery {
     /// Direction for `sortBy`; `desc` when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort_direction: Option<SearchSortDirection>,
+    /// `true` leaves wash trades out of each token's volumes and trade counts. The ranking volume
+    /// leaves them out too. `sortBy=volume24h` with `sortDirection=asc` still picks
+    /// its page by whole volume.
+    /// A wallet that trades a pool against itself makes wash trades. So does a transaction that
+    /// buys and sells the same amount of a token. For known tokens and tokenized stocks, only a
+    /// transaction that does so across pools counts. `false` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[param(example = false)]
+    pub exclude_wash: Option<bool>,
 }
 
 impl AssetSearchQuery {
@@ -72,6 +81,7 @@ impl AssetSearchQuery {
             graduated: None,
             sort_by: None,
             sort_direction: None,
+            exclude_wash: None,
         }
     }
 
@@ -139,7 +149,7 @@ pub enum SearchSortDirection {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum UiAssetSearchHit {
-    /// A spot token: the object `GET /v1/tokens` answers.
+    /// A spot token in the shape of `GET /v1/tokens`, with the same fill for a wrapped gas token.
     SpotToken(Box<UiSpotToken>),
     /// A wallet.
     SpotWallet(UiSpotSearchWallet),

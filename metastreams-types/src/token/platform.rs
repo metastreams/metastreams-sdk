@@ -7,7 +7,7 @@ use utoipa::ToSchema;
 use crate::time::UnixMilliseconds;
 
 /// Each platform by the `platform_name` a trade row carries for it.
-const PLATFORM_NAMES: [(&str, UiPlatform); 26] = [
+const PLATFORM_NAMES: [(&str, UiPlatform); 27] = [
     ("Axiom", UiPlatform::Axiom),
     ("Banana Gun", UiPlatform::BananaGun),
     ("Bloom", UiPlatform::Bloom),
@@ -34,6 +34,7 @@ const PLATFORM_NAMES: [(&str, UiPlatform); 26] = [
     ("Sol Trading Bot", UiPlatform::SolTradingBot),
     ("Trojan", UiPlatform::Trojan),
     ("fomo", UiPlatform::Fomo),
+    ("pump", UiPlatform::PumpApp),
 ];
 
 /// A platform attached to a token, a wallet, or a trade.
@@ -95,6 +96,9 @@ pub enum UiPlatform {
     Phantom,
     /// Photon.
     Photon,
+    /// Trades placed in the pump.fun app, not on the pump.fun launchpad.
+    // Its `platform_name` is `pump`; the tag differs so it cannot read as the launchpad.
+    PumpApp,
     /// SexBotSolana.
     SexBotSolana,
     /// Shuriken.

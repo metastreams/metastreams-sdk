@@ -35,7 +35,8 @@ pub struct UiNativePrice {
     pub asset: DepositAsset,
     /// One whole unit of `asset`; `native` is always 1.
     pub price: UiMoney,
-    /// The instant the price source reports the rate was true.
+    /// The last time Metastreams read the price while it was still its source's current one.
+    /// A price that did not change gets a new time at each read.
     pub observed_at: UnixMilliseconds,
 }
 

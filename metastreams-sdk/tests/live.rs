@@ -27,6 +27,7 @@ use metastreams_sdk::types::position::PositionsQuery;
 use metastreams_sdk::types::rwa::RwaQuery;
 use metastreams_sdk::types::search::AssetSearchQuery;
 use metastreams_sdk::types::session::CreateSessionTokenRequest;
+use metastreams_sdk::types::strategy::StrategiesQuery;
 use metastreams_sdk::types::stream::{
     NativePricesFilter, SpotHoldersFilter, SpotOrdersFilter, SpotPositionsFilter, Subscription,
     WalletBalancesFilter,
@@ -34,6 +35,7 @@ use metastreams_sdk::types::stream::{
 use metastreams_sdk::types::thesis::TokenThesesQuery;
 use metastreams_sdk::types::token::TokensQuery;
 use metastreams_sdk::types::token::holders::HolderSeriesQuery;
+use metastreams_sdk::types::token::traders::{TraderSeriesQuery, TraderWindow};
 use metastreams_sdk::types::trade::{IdentityFeed, TradeSearch};
 use metastreams_sdk::types::trending::SpotTrendingFilter;
 use metastreams_sdk::types::x::XPostsFilter;
@@ -67,6 +69,7 @@ async fn sample(provider: &MetastreamsProvider) -> Sample {
         window: TrendingWindow::OneHour,
         limit: Some(5),
         filters: None,
+        exclude_wash: None,
     };
     let board = provider.trending_board(&request).await.expect("trending board");
     let top = board.first().expect("a trending token");
@@ -129,10 +132,18 @@ async fn every_token_read_answers() {
 
     let solana = Some(vec![chain]);
 
-    let query = TokensQuery { tokens: vec![token.clone()], chains: solana.clone() };
+    let query = TokensQuery::on(chain, vec![token.clone()]);
+    provider
+        .tokens(&TokensQuery { exclude_wash: Some(true), ..query.clone() })
+        .await
+        .expect("tokens");
     let tokens = provider.tokens(&query).await.expect("tokens");
     assert_eq!(tokens.len(), 1, "one token per chain in scope");
     assert_eq!(tokens[0].card.address.to_string(), token.to_string());
+    let day = &tokens[0].card.stats.h24;
+    if let (Some(high), Some(low)) = (&day.high_price, &day.low_price) {
+        assert!(high.native.0 >= low.native.0, "the window's high is below its low");
+    }
 
     let query = CandleSeriesQuery {
         tokens: vec![token.clone()],
@@ -148,6 +159,13 @@ async fn every_token_read_answers() {
     };
     let series = provider.ohlcv(&query).await.expect("ohlcv");
     assert!(series.iter().any(|series| !series.candles.is_empty()), "no candles");
+    let traded = series.iter().flat_map(|series| &series.candles).any(|c| c.buys + c.sells > 0);
+    assert!(traded, "no candle counts a trade");
+    let split = series.iter().flat_map(|series| &series.candles);
+    for candle in split {
+        let sides = (candle.buy_volume.is_some(), candle.sell_volume.is_some());
+        assert!(sides.0 == sides.1, "a candle's side volumes are null together");
+    }
 
     let search = TradeSearch {
         filter: TradeFilter {
@@ -163,7 +181,7 @@ async fn every_token_read_answers() {
 
     let query = HolderSeriesQuery {
         tokens: vec![token.clone()],
-        chains: solana,
+        chains: solana.clone(),
         limit: Some(5),
         flags: None,
         period: None,
@@ -172,7 +190,18 @@ async fn every_token_read_answers() {
     let holders = provider.holders(&query).await.expect("holders");
     assert!(holders.iter().any(|series| !series.holders.is_empty()), "no holders");
 
-    let query = AssetSearchQuery::new(token.to_string());
+    let query = TraderSeriesQuery {
+        tokens: vec![token.clone()],
+        chains: solana,
+        window: TraderWindow::OneDay,
+        limit: Some(5),
+        cursor: None,
+    };
+    let traders = provider.traders(&query).await.expect("traders");
+    assert!(traders.iter().all(|series| series.chain == chain), "a series off the scope");
+
+    let query =
+        AssetSearchQuery { exclude_wash: Some(true), ..AssetSearchQuery::new(token.to_string()) };
     let hits = provider.asset_search(&query).await.expect("search");
     assert!(!hits.is_empty(), "no hit for a pasted token address");
 
@@ -218,6 +247,11 @@ async fn every_wallet_and_board_read_answers() {
     let prices = provider.native_prices(&NativePricesQuery::default()).await.expect("prices");
     assert!(!prices.is_empty(), "no native prices");
 
+    let chains = provider.chains().await.expect("chains");
+    let solana = chains.iter().find(|c| c.chain == SpotChain::Solana).expect("Solana is served");
+    let block = (solana.last_processed_block.is_some(), solana.last_processed_block_at.is_some());
+    assert!(block.0 == block.1, "a chain's newest block and its time are null together");
+
     let query = LaunchpadsQuery { chains: None, period: LaunchpadPeriod::OneDay };
     let launchpads = provider.launchpads(&query).await.expect("launchpads");
     assert!(!launchpads.launchpads.is_empty(), "no launchpads");
@@ -234,6 +268,7 @@ async fn every_wallet_and_board_read_answers() {
         new_pairs: column.clone(),
         graduating: column.clone(),
         graduated: column,
+        exclude_wash: Some(true),
     };
     let board = provider.discovery_board(&request).await.expect("discovery");
     assert!(!board.is_empty(), "no discovery columns");
@@ -244,6 +279,7 @@ async fn every_wallet_and_board_read_answers() {
             window,
             limit: Some(5),
             filters: None,
+            exclude_wash: Some(true),
         };
         let board = provider.trending_board(&request).await.expect("trending");
         assert!(!board.is_empty(), "an empty {window:?} board");
@@ -261,10 +297,12 @@ async fn every_wallet_and_board_read_answers() {
     match provider.orders(&OrdersQuery { limit: Some(5), ..OrdersQuery::default() }).await {
         Ok(_) => {
             provider.signer_settings().await.expect("signer settings");
+            let query = StrategiesQuery { limit: Some(5), ..StrategiesQuery::default() };
+            provider.strategies(&query).await.expect("strategies");
             cross_chain_quote(&provider).await;
         }
         Err(MetastreamsError::Api { error, .. }) if error.code == ErrorCode::NotFound => {
-            eprintln!("this key cannot trade; the order and signer reads are skipped");
+            eprintln!("this key cannot trade; the order, strategy and signer reads are skipped");
         }
         Err(error) => panic!("orders: {error}"),
     }
@@ -294,6 +332,7 @@ async fn cross_chain_quote(provider: &MetastreamsProvider) {
             recipient_address: address("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"),
             min_out: None,
         }),
+        condition: None,
     };
     match provider.order_quote(&request).await {
         Ok(quote) => {
@@ -329,6 +368,8 @@ async fn every_busy_channel_sends_a_readable_update() {
 
     let trades = TradeFilter { chains: solana.clone(), ..TradeFilter::default() };
     first_update(stream.subscribe(&trades).await.expect("spot.trades")).await;
+    let throttled = stream.subscribe_throttled(&trades, Duration::from_millis(500)).await;
+    first_update(throttled.expect("throttled spot.trades")).await;
 
     let transfers = TransferFilter { chains: solana.clone(), ..TransferFilter::default() };
     first_update(stream.subscribe(&transfers).await.expect("spot.transfers")).await;
@@ -359,6 +400,7 @@ async fn every_busy_channel_sends_a_readable_update() {
         window: TrendingWindow::OneHour,
         limit: Some(5),
         filters: None,
+        exclude_wash: None,
     };
     first_update(stream.subscribe(&trending).await.expect("spot.trending")).await;
 

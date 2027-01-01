@@ -2,13 +2,21 @@
 //!
 //! A slug outside the set answers the typed `UNSUPPORTED_CHAIN`, not serde's own text.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use serde::{Deserialize, Serialize};
-use strum::{Display, EnumIter, EnumString, IntoStaticStr};
+use strum::{Display, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 use utoipa::ToSchema;
 
 use crate::error::ErrorDetail;
+use crate::time::UnixMilliseconds;
 
-/// The chains the API serves spot data for.
+/// The chains that this process treats as chains that do not exist, one bit for each.
+///
+/// The API server sets it once at start. The SDK never sets it.
+static HIDDEN: AtomicU32 = AtomicU32::new(0);
+
+/// The chains the API serves spot data for. A process can hide one ([`SpotChain::is_served`]).
 #[derive(
     Debug,
     Clone,
@@ -49,9 +57,41 @@ pub enum SpotChain {
     #[serde(rename = "hyper_evm")]
     #[strum(serialize = "hyper_evm")]
     HyperEvm,
+    /// Ink mainnet (Kraken's OP Stack L2). Native gas token is ETH.
+    Ink,
+    /// Arbitrum One mainnet (EVM L2). Native gas token is ETH.
+    Arbitrum,
+    /// Avalanche C-Chain mainnet (EVM L1). Native gas token is AVAX.
+    Avalanche,
+    /// Monad mainnet (EVM L1). Native gas token is MON.
+    Monad,
+    /// Optimism mainnet (OP Stack L2). Native gas token is ETH.
+    Optimism,
+    /// X Layer mainnet (OKX's OP Stack L2). Native gas token is OKB.
+    Xlayer,
 }
 
 impl SpotChain {
+    /// Hides the chain for the rest of the process.
+    pub fn hide(self) {
+        HIDDEN.fetch_or(self.bit(), Ordering::Relaxed);
+    }
+
+    fn bit(self) -> u32 {
+        1 << self as u32
+    }
+
+    /// Whether this process serves the chain. A hidden chain is an unknown chain.
+    #[must_use]
+    pub fn is_served(self) -> bool {
+        HIDDEN.load(Ordering::Relaxed) & self.bit() == 0
+    }
+
+    /// Each chain this process serves.
+    pub fn served() -> impl Iterator<Item = Self> {
+        Self::iter().filter(|chain| chain.is_served())
+    }
+
     /// The address family the chain's wallets and tokens use.
     #[must_use]
     pub fn address_family(&self) -> AddressFamily {
@@ -63,7 +103,13 @@ impl SpotChain {
             | Self::Ethereum
             | Self::Base
             | Self::Arc
-            | Self::HyperEvm => AddressFamily::Evm,
+            | Self::HyperEvm
+            | Self::Ink
+            | Self::Arbitrum
+            | Self::Avalanche
+            | Self::Monad
+            | Self::Optimism
+            | Self::Xlayer => AddressFamily::Evm,
             Self::Starknet => AddressFamily::Starknet,
         }
     }
@@ -81,6 +127,17 @@ pub struct UiChain {
     pub evm_chain_id: Option<u64>,
     /// The ticker of the chain's gas token.
     pub native_symbol: String,
+    /// The newest block that the API has stored data from; on Solana, the slot.
+    ///
+    /// Data of that block and of earlier blocks can still be landing. So the value does not prove
+    /// that any data, such as a wallet's balance, is complete up to that block. The value can lag
+    /// the stored data by about 5 seconds, and it stands still while the API stops storing the
+    /// chain's data. `lastProcessedBlockAt` shows its age. A later request can answer an earlier
+    /// block, because servers can differ. `null` until the server first reads a block of the
+    /// chain. On Solana, that first read needs a stored native SOL transfer from the last day.
+    pub last_processed_block: Option<u64>,
+    /// When the chain produced `lastProcessedBlock`. `null` exactly when that field is.
+    pub last_processed_block_at: Option<UnixMilliseconds>,
 }
 
 /// The address scheme a chain's wallets and tokens share.
@@ -133,12 +190,17 @@ pub enum AnchorToken {
 }
 
 /// The chain `slug` names. Case-sensitive, with no aliases, so one spelling names each chain.
+/// A hidden chain is an unknown slug.
 pub fn parse(slug: &str) -> Result<SpotChain, ErrorDetail> {
-    slug.parse().map_err(|_| ErrorDetail::unsupported_chain(slug))
+    slug.parse()
+        .ok()
+        .filter(|chain: &SpotChain| chain.is_served())
+        .ok_or_else(|| ErrorDetail::unsupported_chain(slug))
 }
 
 /// `#[serde(deserialize_with)]` helpers that refuse an unknown slug with `UNSUPPORTED_CHAIN`.
 pub mod de {
+    use serde::de::Error as _;
     use serde::{Deserialize, Deserializer};
 
     use super::SpotChain;
@@ -148,6 +210,12 @@ pub mod de {
     /// One slug.
     pub fn required<'de, D: Deserializer<'de>>(d: D) -> Result<SpotChain, D::Error> {
         parse(&String::deserialize(d)?)
+    }
+
+    /// One slug of an order body. An unknown slug is a `VALIDATION_ERROR` on its field.
+    pub fn order_body<'de, D: Deserializer<'de>>(d: D) -> Result<SpotChain, D::Error> {
+        let chain = SpotChain::deserialize(d)?;
+        if chain.is_served() { Ok(chain) } else { Err(D::Error::custom("unknown chain")) }
     }
 
     /// An optional slug. Pair it with `#[serde(default)]`.

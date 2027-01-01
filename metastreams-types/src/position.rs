@@ -39,7 +39,8 @@ pub struct PositionsQuery {
     /// Lifecycle to list; `open` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<Lifecycle>,
-    /// Drop open positions whose token liquidity is below the low-liquidity floor.
+    /// Drop open positions whose token liquidity is below the low-liquidity floor, or not known.
+    /// This filter never drops a position in the chain's wrapped gas token.
     #[serde(default = "default_true")]
     #[param(default = true)]
     pub hide_low_liquidity: bool,

@@ -186,10 +186,12 @@ pub enum TradeSortField {
 }
 
 /// One wallet's trade of the token. A route through several pools nets into one trade, from its
-/// start token to its end token. On Solana, a route nets only when exactly one end is a quote
-/// asset. Otherwise each leg is its own trade. On EVM chains, a route between two tokens that
-/// are not quote assets gives no trade. A token that a netted route only passes through gets no
-/// trade. Its candles and volume still count each of its legs against a quote asset.
+/// start token to its end token. A route that ends in its start token does not net. On Solana, a
+/// route nets only when exactly one end is a quote asset. Otherwise each leg is its own trade. On
+/// EVM chains, a route from one non-quote token to another nets into two trades. They are a sell
+/// of the start token and a buy of the end token. Either one is missing when its price is unknown.
+/// On Starknet, such a route gives no trade. A token that a netted route only passes through gets
+/// no trade. Its candles and volume still count each of its legs against a quote asset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiSpotTrade {
@@ -436,7 +438,8 @@ pub enum TraderSource {
     /// The transaction sender, where it paid the input or received the output.
     NetSender,
     /// The account that paid the input. No account both paid and received, and the sender is not
-    /// a party.
+    /// a party. Also the owner that the venue's log states for an order another account fills. An
+    /// earlier transaction paid for that order.
     NetPayer,
     /// The transaction sender, published because no account paid the input or several accounts
     /// tie.
@@ -453,7 +456,8 @@ pub enum TraderSource {
     NetHolder,
     /// The one account that kept the output, where the sender is not a party. Either no account
     /// paid the input, or a contract funded this EOA or 7702 wallet. In the second case, the
-    /// account paid the venues itself and is not a custodian.
+    /// account paid the venues itself and is not a custodian. Also the receiver that the venue's
+    /// log states for an order that a contract owns and another account fills.
     NetReceiver,
     /// The account that paid the input out of what the input token's own contract sent it. When
     /// the token's own contract sells for itself, the account is that contract.

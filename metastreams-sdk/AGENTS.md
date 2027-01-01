@@ -8,7 +8,7 @@ Read <https://docs.metastreams.io> before changing anything here — every metho
 
 | Module | Owns |
 |--------|------|
-| `provider.rs` | `MetastreamsProvider` — the bearer key, one method per `/v1` operation (the reads, the session-token mint, the orders and the signer settings), `connect` / `connect_via` for the stream socket on a `StreamRoute`: direct, or proxied, and `connect_signer` for the signer socket |
+| `provider.rs` | `MetastreamsProvider` — the bearer key, one method per `/v1` operation (the reads, the session-token mint, the orders, the strategies and the signer settings), `connect` / `connect_via` for the stream socket on a `StreamRoute`: direct, or proxied, and `connect_signer` for the signer socket |
 | `stream.rs` | `StreamConnection` and `SubscriptionStream` — typed subscriptions over one socket, each an in-order `Event` stream of updates and exits |
 | `signer.rs` | `SignerConnection` and `SignerAnswers` — the signer socket's `SignerEvent`s in order, and the sign or refuse answers |
 | `socket.rs` | What both sockets share: `CloseReason` and `LostCause`, the keepalive, and the close |

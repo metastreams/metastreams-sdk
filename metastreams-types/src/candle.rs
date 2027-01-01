@@ -9,6 +9,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::address::MultiChainAddress;
 use crate::chain::SpotChain;
+use crate::money::UiMoney;
 use crate::time::UnixMilliseconds;
 
 /// Query for `GET /v1/ohlcv`.
@@ -120,6 +121,12 @@ pub struct SpotCandlesQuery {
 /// client consumes them as floats, and every OHLCV feed it already reads is
 /// shaped this way. A bucket with no trades in it is not emitted, so a series
 /// is sparse.
+///
+/// `buys` and `sells` count trade legs, not wallets or transactions.
+/// A measured split divides all of a bucket's volume into buys and sells.
+/// `buyVolume` and `sellVolume` are `null` together when the bucket holds no measured split.
+/// In such a bucket, `buys` and `sells` are `0` or count only some of its trades.
+/// In a bucket with a measured split, a side with no trades has a count and a volume of `0`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiCandle {
@@ -141,6 +148,22 @@ pub struct UiCandle {
     /// Traded volume, in the requested denomination.
     #[schema(example = 1000.0)]
     pub volume: f64,
+    /// Number of buy trades in the candle.
+    #[schema(example = 12)]
+    pub buys: u64,
+    /// Number of sell trades in the candle.
+    #[schema(example = 9)]
+    pub sells: u64,
+    /// The token's USD liquidity at the candle's close.
+    /// `null` for a pool's candle, and when no liquidity is known.
+    #[schema(example = 25000.0)]
+    pub liquidity_usd: Option<f64>,
+    /// Buy volume in both units, whatever the requested denomination.
+    #[serde(default)]
+    pub buy_volume: Option<UiMoney>,
+    /// Sell volume in both units, whatever the requested denomination.
+    #[serde(default)]
+    pub sell_volume: Option<UiMoney>,
 }
 
 /// One token's candle buckets, as the deprecated single-token OHLCV read returns them.
@@ -164,7 +187,7 @@ pub struct UiCandleSeries {
     /// The cursor of this series' next, older page when `hasMore` is `true`; `null` on its last
     /// page.
     pub next_cursor: Option<String>,
-    /// Whether this series has older candles in the window.
+    /// Whether older candles can exist in the window. The next page can then be empty.
     pub has_more: bool,
 }
 
@@ -349,6 +372,47 @@ fn timeframe_schema() -> Object {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_candle_writes_unknown_side_volumes_as_null_and_reads_a_candle_without_them() {
+        let unknown = UiCandle {
+            timestamp: UnixMilliseconds(60_000),
+            open: 1.0,
+            high: 2.0,
+            low: 0.5,
+            close: 1.5,
+            volume: 10.0,
+            buys: 0,
+            sells: 0,
+            liquidity_usd: None,
+            buy_volume: None,
+            sell_volume: None,
+        };
+        let json = serde_json::to_value(&unknown).expect("serializes");
+        assert_eq!((&json["buys"], &json["sells"]), (&0.into(), &0.into()));
+        for field in ["buyVolume", "sellVolume"] {
+            assert_eq!(json[field], serde_json::Value::Null, "{field}");
+        }
+
+        // An older server sends no side volumes, inside a stream update too.
+        let older = r#"{"chain":"solana","token":"T","pool":null,"timeframe":"1m",
+            "time":60000,"open":1,"high":2,"low":0.5,"close":1.5,"volume":10,
+            "buys":3,"sells":1,"liquidityUsd":null}"#;
+        let update: UiCandleUpdate = serde_json::from_str(older).expect("an older update");
+        assert_eq!((update.candle.buys, update.candle.sells), (3, 1));
+        assert_eq!(update.candle.buy_volume, None);
+        assert_eq!(update.candle.sell_volume, None);
+
+        let measured = r#"{"time":60000,"open":1,"high":2,"low":0.5,"close":1.5,"volume":10,
+            "buys":3,"sells":0,"liquidityUsd":null,"buyVolume":{"native":"0.05","usd":"10"},
+            "sellVolume":{"native":"0","usd":"0"}}"#;
+        let candle: UiCandle = serde_json::from_str(measured).expect("a measured candle");
+        let zero = candle.sell_volume.expect("a known side");
+        assert_eq!(
+            serde_json::to_value(&zero).expect("serializes"),
+            serde_json::json!({"native": "0", "usd": "0"})
+        );
+    }
 
     #[test]
     fn the_schema_advertises_exactly_the_candle_tiers() {

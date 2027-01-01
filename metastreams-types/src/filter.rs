@@ -264,20 +264,31 @@ pub struct TokenFilter {
     /// Values that drop a token that matches any of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude: Option<TokenExclude>,
+
+    /// `true` leaves wash trades out of the volumes and trade counts that the filter tests and the
+    /// update carries. A wallet that trades a pool against itself makes wash trades. So does a
+    /// transaction that buys and sells the same amount of a token. For known tokens and tokenized
+    /// stocks, only a transaction that does so across pools counts. `false` when absent. Only
+    /// `spot.tokens` takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude_wash: Option<bool>,
 }
 
 impl TokenFilter {
     /// The most addresses `tokens` takes.
     pub const MAX_TOKENS: usize = 100;
+    /// The most launchpad or venue names a list takes.
+    pub const MAX_VENUE_NAMES: usize = 1_000;
     /// The most values any other list takes, on either side.
     pub const MAX_LIST_VALUES: usize = 100;
     /// The most characters a `symbolOrName` keyword holds, in the filter and in `exclude`. Each
     /// schema `maxLength` repeats this value. A test checks that they match.
     pub const MAX_KEYWORD_CHARS: usize = 256;
 
-    /// Refuse a filter that is out of bounds: a `tokens` list outside 1 to 100, any other list
-    /// over [`Self::MAX_LIST_VALUES`], a keyword over [`Self::MAX_KEYWORD_CHARS`], or a range
-    /// with `min` above `max`.
+    /// Refuse a filter that is out of bounds. `tokens` takes 1 to 100 addresses. A launchpad or
+    /// venue list takes at most [`Self::MAX_VENUE_NAMES`] values, any other list at most
+    /// [`Self::MAX_LIST_VALUES`]. A keyword holds at most [`Self::MAX_KEYWORD_CHARS`] characters.
+    /// No range has `min` above `max`.
     pub fn validate(&self) -> Result<(), ErrorDetail> {
         let mut errors = Vec::new();
         self.check("", &mut errors);
@@ -291,6 +302,11 @@ impl TokenFilter {
         {
             errors
                 .push(FieldError::new(format!("{prefix}tokens"), "Name 1 to 100 token addresses."));
+        }
+        // A prefix means that another channel nests this filter.
+        if !prefix.is_empty() && self.exclude_wash.is_some() {
+            let message = "Only `spot.tokens` takes `excludeWash`.";
+            errors.push(FieldError::new(format!("{prefix}excludeWash"), message));
         }
         let exclude_lists = self.exclude.as_ref().map(TokenExclude::list_lens).unwrap_or_default();
         check_list_lens(prefix, self.list_lens().into_iter().chain(exclude_lists), errors);
@@ -662,9 +678,10 @@ pub struct TradeFilter {
 }
 
 impl TradeFilter {
-    /// Refuse a filter that is out of bounds. That is an empty address list, a list over
-    /// [`TokenFilter::MAX_LIST_VALUES`], the zero address in `pools`, or a range with `min` above
-    /// `max`. It is also anything [`TokenFilter::validate`] refuses in `token`.
+    /// Refuse a filter that is out of bounds: an empty address list, or the zero address in
+    /// `pools`. Also a launchpad or venue list over [`TokenFilter::MAX_VENUE_NAMES`], or another
+    /// list but the address lists over [`TokenFilter::MAX_LIST_VALUES`]. Also a range with `min`
+    /// above `max`, and anything [`TokenFilter::validate`] refuses in `token`.
     pub fn validate(&self) -> Result<(), ErrorDetail> {
         let mut errors = Vec::new();
         check_address_lists(
@@ -929,16 +946,24 @@ fn check_address_lists<const N: usize>(
     }
 }
 
-/// Refuse each list in `lens` that holds more than [`TokenFilter::MAX_LIST_VALUES`], named under
-/// `prefix`.
+/// The most values the list at wire path `field` takes.
+fn max_values(field: &str) -> usize {
+    match field.strip_prefix("exclude.").unwrap_or(field) {
+        "protocols" | "launchpads" | "dexes" | "graduatedToDexes" => TokenFilter::MAX_VENUE_NAMES,
+        _ => TokenFilter::MAX_LIST_VALUES,
+    }
+}
+
+/// Refuse each list in `lens` that holds more than its [`max_values`], named under `prefix`.
 fn check_list_lens<'a>(
     prefix: &str,
     lens: impl IntoIterator<Item = (&'a str, usize)>,
     errors: &mut Vec<FieldError>,
 ) {
     for (field, len) in lens {
-        if len > TokenFilter::MAX_LIST_VALUES {
-            let message = format!("Name at most {} values.", TokenFilter::MAX_LIST_VALUES);
+        let max = max_values(field);
+        if len > max {
+            let message = format!("Name at most {max} values.");
             errors.push(FieldError::new(format!("{prefix}{field}"), message));
         }
     }
@@ -1186,7 +1211,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_takes_at_most_100_values_and_an_address_list_at_least_1() {
+    fn a_list_takes_at_most_its_bound_and_an_address_list_at_least_1() {
         /// The filter a case parses as.
         #[derive(Clone, Copy, Debug)]
         enum Channel {
